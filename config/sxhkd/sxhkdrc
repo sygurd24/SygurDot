@@ -259,6 +259,10 @@ super + alt + space
 super + shift + d
 	"$HOME/.config/polybar/scripts/rofi-date.py"
 
+# Grabador de teclado (Toggle iniciar / guardar en ~/grabacion_*_{con,sin}_backspace.txt)
+super + shift + r
+	"$HOME/.config/bspwm/scripts/keystroke_recorder.py" --toggle
+
 # Dictado de voz con Whisper (Toggle grabar / transcribir al portapapeles)
 super + shift + a
 	"$HOME/.config/bspwm/scripts/whisper_dictate.py" --toggle
