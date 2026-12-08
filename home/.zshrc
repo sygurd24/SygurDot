@@ -47,8 +47,9 @@ alias grep='grep --color=auto'
 # Fetch Tool
 alias fetch='fastfetch --config ~/.config/fastfetch/config.jsonc'
 
-# Flutter SDK
-export PATH="$PATH:$HOME/development/flutter/bin:$HOME/.local/bin"
+# User local binaries & Flutter SDK
+typeset -U path
+export PATH="$HOME/.local/bin:$PATH:$HOME/development/flutter/bin"
 
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
