@@ -119,4 +119,7 @@ pgrep -f border_animator.py && pkill -f border_animator.py
 # Whisper dictation daemon (solo precarga si el usuario eligio modo 'instant')
 "$HOME/.config/bspwm/scripts/whisper_dictate.py" --startup &
 
-systemctl --user import-environment DISPLAY XAUTHORITY TZ && systemctl --user start opentabletdriver.service &
+(
+    systemctl --user import-environment DISPLAY XAUTHORITY TZ
+    [ -x "$HOME/.config/dotfiles/autostart.local.sh" ] && "$HOME/.config/dotfiles/autostart.local.sh"
+) &

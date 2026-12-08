@@ -34,7 +34,18 @@ from face_engine import (
     verify_live,
 )
 
-TARGET_USER = os.environ.get("FACE_AUTH_USER", "sygurd")
+def _resolve_target_user() -> str:
+    for candidate in (os.environ.get("FACE_AUTH_USER", ""), os.environ.get("SUDO_USER", "")):
+        candidate = candidate.strip()
+        if candidate and candidate not in ("root", "__TARGET_USER__"):
+            return candidate
+    for entry in pwd.getpwall():
+        if 1000 <= entry.pw_uid < 65534 and Path(entry.pw_dir).is_dir():
+            return entry.pw_name
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+TARGET_USER = _resolve_target_user()
 try:
     _PW = pwd.getpwnam(TARGET_USER)
     TARGET_UID = _PW.pw_uid

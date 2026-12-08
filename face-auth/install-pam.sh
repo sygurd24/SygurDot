@@ -8,7 +8,14 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TARGET_USER="${SUDO_USER:-sygurd}"
+TARGET_USER="${FACE_AUTH_USER:-${SUDO_USER:-}}"
+if [ -z "$TARGET_USER" ] || [ "$TARGET_USER" = "root" ]; then
+    TARGET_USER="$(awk -F: '$3 >= 1000 && $3 < 65534 {print $1; exit}' /etc/passwd || true)"
+fi
+if [ -z "$TARGET_USER" ] || ! getent passwd "$TARGET_USER" >/dev/null 2>&1; then
+    echo "Error: no se pudo determinar el usuario destino. Ejecuta con sudo desde tu usuario o define FACE_AUTH_USER=<usuario>." >&2
+    exit 1
+fi
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 USER_SHARE="$TARGET_HOME/.local/share/face-auth"
 

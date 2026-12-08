@@ -678,9 +678,14 @@ fi
 if [ -d "$DOTFILES_DIR/config" ]; then
     find "$DOTFILES_DIR/config" -maxdepth 1 -mindepth 1 | while read file; do
         filename=$(basename "$file")
-        if [[ "$filename" == "config" || "$filename" == "home" || "$filename" == ".git" ]]; then continue; fi
+        if [[ "$filename" == "config" || "$filename" == "home" || "$filename" == "dotfiles" || "$filename" == ".git" ]]; then continue; fi
         create_link "$file" "$HOME/.config/$filename"
     done
+fi
+
+# Bootstrap local mutable Cava config from clean template (keeps PCI audio sink out of git)
+if [ -f "$HOME/.config/cava/config.default" ] && [ ! -f "$HOME/.config/cava/config" ]; then
+    cp "$HOME/.config/cava/config.default" "$HOME/.config/cava/config"
 fi
 
 # Install Binaries

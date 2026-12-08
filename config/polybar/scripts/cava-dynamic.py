@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import subprocess
 import os
+import shutil
 import time
 import re
 
@@ -9,6 +10,14 @@ import re
 # Prevents fallback to Microphone.
 
 CONFIG_PATH = os.path.expanduser("~/.config/cava/config")
+TEMPLATE_PATH = os.path.expanduser("~/.config/cava/config.default")
+
+
+def ensure_cava_config():
+    """Bootstrap local mutable Cava config from tracked template on fresh installs."""
+    if not os.path.exists(CONFIG_PATH) and os.path.isfile(TEMPLATE_PATH):
+        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        shutil.copyfile(TEMPLATE_PATH, CONFIG_PATH)
 
 def get_default_sink_monitor():
     try:
@@ -50,6 +59,7 @@ def update_cava_config(monitor_name):
     if not monitor_name: return
     
     try:
+        ensure_cava_config()
         if not os.path.exists(CONFIG_PATH): return
 
         with open(CONFIG_PATH, 'r') as f:
@@ -92,6 +102,7 @@ def update_cava_config(monitor_name):
         pass
 
 def main():
+    ensure_cava_config()
     # Initial setup
     current_monitor = get_default_sink_monitor()
     if current_monitor:
