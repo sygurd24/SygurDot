@@ -5,6 +5,17 @@ import socket
 import os
 import sys
 import math
+import signal
+import ctypes
+import time
+
+PR_SET_PDEATHSIG = 1
+
+def _set_pdeathsig():
+    try:
+        ctypes.CDLL("libc.so.6").prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    except Exception:
+        pass
 
 # Dynamic BSPWM for Polybar
 # Features:
@@ -14,6 +25,7 @@ import math
 # Colors
 COLOR_FOCUSED_DEFAULT = "#00BCD4" # Primary Cyan
 COLOR_FOCUSED_TEAL = "#00FFB3"    # Teal/Turquoise
+COLOR_VISIBLE_UNFOCUSED = "#8ABEB7" # Secondary soft teal for unfocused monitor's active desktop
 COLOR_URGENT = "#cb0e0eff" # Alert
 COLOR_EMPTY = "#333333" # Disabled
 COLOR_WHITE = (255, 255, 255)
@@ -67,10 +79,10 @@ def load_config():
 
 def get_state():
     try:
-        output = subprocess.check_output(["bspc", "wm", "-d"], text=True)
+        output = subprocess.check_output(["bspc", "wm", "-d"], text=True, stderr=subprocess.DEVNULL, timeout=3)
         dump = json.loads(output)
         return dump
-    except Exception as e:
+    except Exception:
         return None
 
 def generate_polybar_string(dump):
@@ -108,8 +120,11 @@ def generate_polybar_string(dump):
     monitors = dump.get("monitors", [])
     output = []
     
+    # Render all monitors' desktops identically on every Polybar instance so
+    # external bars mirror the primary bar (including external monitor Desktops).
     for mon in monitors:
         focused_desktop_id = mon['focusedDesktopId']
+        is_mon_focused = (mon['id'] == dump['focusedMonitorId'])
         
         for desk in mon['desktops']:
             name = desk['name']
@@ -118,7 +133,9 @@ def generate_polybar_string(dump):
             if name.startswith('F'):
                 continue
             
-            is_focused = (desk['id'] == focused_desktop_id) and (mon['id'] == dump['focusedMonitorId'])
+            is_active_on_mon = (desk['id'] == focused_desktop_id)
+            is_focused = is_active_on_mon and is_mon_focused
+            is_visible_unfocused = is_active_on_mon and not is_mon_focused
             
             root = desk.get('root')
             window_count = 0
@@ -137,7 +154,7 @@ def generate_polybar_string(dump):
             is_occupied = (window_count > 0)
             is_urgent = False
             
-            if hide_empty and not is_occupied and not is_focused:
+            if hide_empty and not is_occupied and not is_focused and not is_visible_unfocused:
                 continue
             
             # Determine icons based on style
@@ -176,10 +193,19 @@ def generate_polybar_string(dump):
             icon = get_icon("empty")
             color = COLOR_EMPTY
             
-            # Priority: Focused > Urgent > Occupied > Empty
+            # Priority: Focused > Visible on unfocused monitor > Occupied > Empty
             if is_focused:
                 icon = get_icon("focused")
                 color = focus_color
+            elif is_visible_unfocused:
+                icon = get_icon("focused")
+                if is_occupied:
+                    if color_mode.startswith("heatmap"):
+                        color = interpolate_color(window_count, gradient_end)
+                    else:
+                        color = rgb_to_hex(COLOR_WHITE)
+                else:
+                    color = COLOR_VISIBLE_UNFOCUSED
             elif is_occupied:
                 icon = get_icon("occupied")
                 if color_mode.startswith("heatmap"):
@@ -190,7 +216,8 @@ def generate_polybar_string(dump):
                 icon = get_icon("empty")
                 color = COLOR_EMPTY
             
-            item = f"%{{A1:bspc desktop -f {name}:}}%{{F{color}}}{icon}%{{F-}}%{{A}}"
+            desk_id = desk['id']
+            item = f"%{{A1:bspc desktop -f {desk_id}:}}%{{F{color}}}{icon}%{{F-}}%{{A}}"
             item = f" {item} "
             
             output.append(item)
@@ -198,22 +225,47 @@ def generate_polybar_string(dump):
     return "".join(output)
 
 def main():
-    # Listen to events
-    # We can perform a loop with 'bspc subscribe report' which is efficient
-    
-    process = subprocess.Popen(
-        ["bspc", "subscribe", "report"],
-        stdout=subprocess.PIPE,
-        text=True
-    )
-    
+    stop_flag = False
+
+    def _handle_stop(_sig, _frame):
+        nonlocal stop_flag
+        stop_flag = True
+
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
     # Initial print
     print(generate_polybar_string(get_state()), flush=True)
-    
-    for line in process.stdout:
-        # On any report event, re-generate string
-        # 'report' covers focus change, window open/close/move
-        print(generate_polybar_string(get_state()), flush=True)
+
+    while not stop_flag:
+        process = None
+        try:
+            process = subprocess.Popen(
+                ["bspc", "subscribe", "report"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                preexec_fn=_set_pdeathsig,
+            )
+            assert process.stdout is not None
+            for _line in process.stdout:
+                if stop_flag:
+                    break
+                print(generate_polybar_string(get_state()), flush=True)
+        except Exception:
+            pass
+        finally:
+            if process is not None and process.poll() is None:
+                try:
+                    process.terminate()
+                    process.wait(timeout=1)
+                except Exception:
+                    try:
+                        process.kill()
+                    except Exception:
+                        pass
+        if not stop_flag:
+            time.sleep(0.5)
 
 if __name__ == "__main__":
     main()

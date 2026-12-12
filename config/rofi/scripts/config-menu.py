@@ -1947,6 +1947,211 @@ def whisper_menu():
             ])
 
 
+def displays_menu():
+    import json
+    script = os.path.expanduser("~/.config/bspwm/scripts/monitor_manager.py")
+    if not os.path.exists(script):
+        subprocess.Popen([
+            "notify-send",
+            L({"es": "Pantallas", "en": "Displays", "pt": "Telas", "fr": "Écrans", "ru": "Экраны"}),
+            "monitor_manager.py not found",
+            "-i", "video-display",
+        ])
+        return
+
+    def get_status():
+        try:
+            res = subprocess.run([script, "--status", "--json"], capture_output=True, text=True, timeout=6)
+            if res.returncode == 0:
+                return json.loads(res.stdout)
+        except Exception:
+            pass
+        return {}
+
+    def run_mgr(*mgr_args):
+        subprocess.run([script, *mgr_args], capture_output=True, text=True, timeout=15)
+
+    def mode_submenu(current_mode):
+        modes = [
+            ("extend", L({"es": "Extendido", "en": "Extended", "pt": "Estendido", "fr": "Étendu", "ru": "Расширенный"})),
+            ("mirror", L({"es": "Espejo (Duplicar)", "en": "Mirror (Duplicate)", "pt": "Espelho (Duplicar)", "fr": "Miroir (Dupliquer)", "ru": "Зеркало (Дублировать)"})),
+            ("external-only", L({"es": "Solo pantalla externa", "en": "External display only", "pt": "Apenas tela externa", "fr": "Écran externe uniquement", "ru": "Только внешний экран"})),
+            ("internal-only", L({"es": "Solo pantalla interna", "en": "Internal display only", "pt": "Apenas tela interna", "fr": "Écran interne uniquement", "ru": "Только встроенный экран"})),
+        ]
+        options = [f"{ICON_CHECK if current_mode == k else '   '} {lbl}" for k, lbl in modes]
+        options.append(f"{ICON_BACK} " + L({"es": "Volver", "en": "Back", "pt": "Voltar", "fr": "Retour", "ru": "Назад"}))
+        idx = show_rofi(L({"es": "Modo de Pantalla", "en": "Display Mode", "pt": "Modo de Tela", "fr": "Mode d'affichage", "ru": "Режим экрана"}), options)
+        if 0 <= idx < len(modes):
+            run_mgr("--set-mode", modes[idx][0])
+
+    def position_submenu(current_pos):
+        positions = [
+            ("right", L({"es": "Derecha", "en": "Right", "pt": "Direita", "fr": "Droite", "ru": "Справа"})),
+            ("left", L({"es": "Izquierda", "en": "Left", "pt": "Esquerda", "fr": "Gauche", "ru": "Слева"})),
+            ("above", L({"es": "Arriba", "en": "Above", "pt": "Acima", "fr": "Au-dessus", "ru": "Сверху"})),
+            ("below", L({"es": "Abajo", "en": "Below", "pt": "Abaixo", "fr": "En dessous", "ru": "Снизу"})),
+        ]
+        options = [f"{ICON_CHECK if current_pos == k else '   '} {lbl}" for k, lbl in positions]
+        options.append(f"{ICON_BACK} " + L({"es": "Volver", "en": "Back", "pt": "Voltar", "fr": "Retour", "ru": "Назад"}))
+        idx = show_rofi(L({"es": "Posición Monitor Externo", "en": "External Monitor Position", "pt": "Posição do Monitor Externo", "fr": "Position de l'écran externe", "ru": "Положение внешнего монитора"}), options)
+        if 0 <= idx < len(positions):
+            run_mgr("--set-position", positions[idx][0])
+
+    def scale_submenu(current_scale, current_src, is_reverse_prime):
+        if is_reverse_prime:
+            subprocess.Popen([
+                "notify-send",
+                L({"es": "Pantallas / HDMI", "en": "Displays / HDMI", "pt": "Telas / HDMI", "fr": "Écrans / HDMI", "ru": "Экраны / HDMI"}),
+                L({
+                    "es": "Este monitor usa NVIDIA Reverse PRIME en X11: solo admite escala nativa 1.0x (escalarlo recorta la imagen). Se usa Polybar compacta automáticamente.",
+                    "en": "This display uses NVIDIA Reverse PRIME on X11: only native 1.0x scale is supported (scaling crops the image). Compact Polybar is used automatically.",
+                    "pt": "Este monitor usa NVIDIA Reverse PRIME no X11: suporta apenas escala nativa 1.0x (escalar recorta a imagem). Polybar compacta é usada automaticamente.",
+                    "fr": "Cet écran utilise NVIDIA Reverse PRIME sous X11 : seule l'échelle native 1.0x est prise en charge (le redimensionnement rogne l'image).",
+                    "ru": "Этот монитор использует NVIDIA Reverse PRIME в X11: поддерживается только нативный масштаб 1.0x (масштабирование обрезает изображение).",
+                }),
+                "-i", "video-display",
+            ])
+            return
+        scales = [
+            ("1.0", L({"es": "1.0x (Nativa / recomendada)", "en": "1.0x (Native / recommended)", "pt": "1.0x (Nativa / recomendada)", "fr": "1.0x (Native / recommandée)", "ru": "1.0x (Нативный / рекомендуется)"})),
+            ("1.15", "1.15x"),
+            ("1.25", "1.25x"),
+            ("1.4", "1.4x"),
+            ("1.5", "1.5x"),
+            ("auto", L({"es": "Automática (solo pantallas directas)", "en": "Auto (direct GPU outputs only)", "pt": "Automática (apenas saídas diretas)", "fr": "Automatique (sorties directes)", "ru": "Авто (только прямые выходы)"})),
+        ]
+        options = []
+        for val, lbl in scales:
+            is_cur = (val == "auto" and current_src == "auto") or (
+                val != "auto" and abs(float(val) - float(current_scale)) < 0.02 and current_src != "auto"
+            )
+            options.append(f"{ICON_CHECK if is_cur else '   '} {lbl}")
+        options.append(f"{ICON_BACK} " + L({"es": "Volver", "en": "Back", "pt": "Voltar", "fr": "Retour", "ru": "Назад"}))
+        idx = show_rofi(L({"es": "Escala Monitor Externo", "en": "External Monitor Scale", "pt": "Escala do Monitor Externo", "fr": "Échelle écran externe", "ru": "Масштаб внешнего монитора"}), options)
+        if 0 <= idx < len(scales):
+            run_mgr("--set-scale", scales[idx][0])
+
+    def rename_desktop_submenu(ext_mons):
+        if not ext_mons:
+            subprocess.Popen([
+                "notify-send",
+                L({"es": "Pantallas / HDMI", "en": "Displays / HDMI", "pt": "Telas / HDMI", "fr": "Écrans / HDMI", "ru": "Экраны / HDMI"}),
+                L({
+                    "es": "No hay ningún monitor externo conectado.",
+                    "en": "No external monitor is connected.",
+                    "pt": "Nenhum monitor externo conectado.",
+                    "fr": "Aucun écran externe connecté.",
+                    "ru": "Внешний монитор не подключён.",
+                }),
+                "-i", "video-display",
+            ])
+            return
+
+        target = ext_mons[0]
+        if len(ext_mons) > 1:
+            mon_opts = [f"{ICON_SCREEN} {m.get('label')}  [{m.get('desktop_name') or 'Desktop'}]" for m in ext_mons]
+            mon_opts.append(f"{ICON_BACK} " + L({"es": "Volver", "en": "Back", "pt": "Voltar", "fr": "Retour", "ru": "Назад"}))
+            sel = show_rofi(
+                L({"es": "Elegir monitor a renombrar", "en": "Select monitor to rename", "pt": "Escolher monitor", "fr": "Choisir l'écran", "ru": "Выберите монитор"}),
+                mon_opts,
+            )
+            if sel < 0 or sel >= len(ext_mons):
+                return
+            target = ext_mons[sel]
+
+        cur_name = target.get("desktop_name") or "Desktop"
+        reset_lbl = "↺ " + L({"es": "Restaurar nombre predeterminado", "en": "Restore default name", "pt": "Restaurar nome padrão", "fr": "Rétablir le nom par défaut", "ru": "Сбросить имя по умолчанию"})
+        prompt = L({
+            "es": f"Nuevo nombre ({target.get('name')}, actual: {cur_name})",
+            "en": f"New name ({target.get('name')}, current: {cur_name})",
+            "pt": f"Novo nome ({target.get('name')}, atual: {cur_name})",
+            "fr": f"Nouveau nom ({target.get('name')}, actuel : {cur_name})",
+            "ru": f"Новое имя ({target.get('name')}, текущее: {cur_name})",
+        })
+        res = subprocess.run(
+            ["rofi", "-dmenu", "-theme-str", THEME_STR, "-p", prompt],
+            input=reset_lbl + "\n",
+            text=True,
+            capture_output=True,
+        )
+        if res.returncode != 0:
+            return
+        typed = res.stdout.strip()
+        if not typed:
+            return
+        new_val = "default" if typed == reset_lbl else typed
+        run_mgr("--set-desktop-name", new_val, "--monitor", target.get("id_key") or target.get("name"))
+
+    while True:
+        st = get_status()
+        cfg = st.get("config", {})
+        cur_mode = cfg.get("mode", "extend")
+        cur_pos = cfg.get("position", "right")
+        ext_polybar = bool(cfg.get("external_polybar", True))
+        monitors = st.get("monitors", [])
+        ext_mons = [m for m in monitors if not m.get("is_primary")]
+        ext_scale = ext_mons[0].get("configured_scale", 1.0) if ext_mons else 1.0
+        ext_src = ext_mons[0].get("scale_source", "native") if ext_mons else "native"
+        ext_rp = bool(ext_mons[0].get("reverse_prime", False)) if ext_mons else False
+        ext_summary = ext_mons[0].get("label", "") if ext_mons else L({"es": "Sin monitor externo", "en": "No external display", "pt": "Sem monitor externo", "fr": "Aucun écran externe", "ru": "Нет внешнего монитора"})
+        ext_desk_disp = (
+            ", ".join(m.get("desktop_name") or "Desktop" for m in ext_mons)
+            if ext_mons
+            else L({"es": "Sin monitor externo", "en": "No external display", "pt": "Sem monitor externo", "fr": "Aucun écran externe", "ru": "Нет внешнего монитора"})
+        )
+
+        mode_names = {
+            "extend": L({"es": "Extendido", "en": "Extended", "pt": "Estendido", "fr": "Étendu", "ru": "Расширенный"}),
+            "mirror": L({"es": "Espejo", "en": "Mirror", "pt": "Espelho", "fr": "Miroir", "ru": "Зеркало"}),
+            "external-only": L({"es": "Solo externa", "en": "External only", "pt": "Apenas externa", "fr": "Externe seul", "ru": "Только внешний"}),
+            "internal-only": L({"es": "Solo interna", "en": "Internal only", "pt": "Apenas interna", "fr": "Interne seul", "ru": "Только внутренний"}),
+        }
+        pos_names = {
+            "right": L({"es": "Derecha", "en": "Right", "pt": "Direita", "fr": "Droite", "ru": "Справа"}),
+            "left": L({"es": "Izquierda", "en": "Left", "pt": "Esquerda", "fr": "Gauche", "ru": "Слева"}),
+            "above": L({"es": "Arriba", "en": "Above", "pt": "Acima", "fr": "Au-dessus", "ru": "Сверху"}),
+            "below": L({"es": "Abajo", "en": "Below", "pt": "Abaixo", "fr": "En dessous", "ru": "Снизу"}),
+        }
+
+        poly_state = (
+            L({"es": "ACTIVADA", "en": "ON", "pt": "ATIVADA", "fr": "ACTIVÉE", "ru": "ВКЛ"})
+            if ext_polybar
+            else L({"es": "DESACTIVADA", "en": "OFF", "pt": "DESATIVADA", "fr": "DÉSACTIVÉE", "ru": "ВЫКЛ"})
+        )
+        if ext_rp:
+            scale_disp = L({"es": "1.0x (Nativa — Reverse PRIME)", "en": "1.0x (Native — Reverse PRIME)", "pt": "1.0x (Nativa — Reverse PRIME)", "fr": "1.0x (Native — Reverse PRIME)", "ru": "1.0x (Нативный — Reverse PRIME)"})
+        elif ext_mons:
+            scale_disp = f"{ext_scale:g}x ({ext_src})"
+        else:
+            scale_disp = "1.0x"
+
+        options = [
+            f"{ICON_SCREEN} " + L({"es": "Modo", "en": "Mode", "pt": "Modo", "fr": "Mode", "ru": "Режим"}) + f": {mode_names.get(cur_mode, cur_mode)}",
+            f"{ICON_COMPASS} " + L({"es": "Posición", "en": "Position", "pt": "Posição", "fr": "Position", "ru": "Положение"}) + f": {pos_names.get(cur_pos, cur_pos)}",
+            f"{ICON_POLYBAR} " + L({"es": "Polybar en monitor externo", "en": "Polybar on external monitor", "pt": "Polybar no monitor externo", "fr": "Polybar sur écran externe", "ru": "Polybar на внешнем мониторе"}) + f": {poly_state}",
+            f"󰏫  " + L({"es": "Nombre de escritorio externo", "en": "External desktop name", "pt": "Nome do desktop externo", "fr": "Nom du bureau externe", "ru": "Имя внешнего стола"}) + f": {ext_desk_disp}",
+            f"{ICON_BOLT} " + L({"es": "Escala externa", "en": "External scale", "pt": "Escala externa", "fr": "Échelle externe", "ru": "Внешний масштаб"}) + f": {scale_disp}",
+            f"󰑓  " + L({"es": "Detectar / Reaplicar ahora", "en": "Detect / Reapply now", "pt": "Detectar / Reaplicar agora", "fr": "Détecter / Réappliquer", "ru": "Обнаружить / Применить"}) + f" ({ext_summary})",
+            f"{ICON_BACK} " + L({"es": "Volver", "en": "Back", "pt": "Voltar", "fr": "Retour", "ru": "Назад"}),
+        ]
+
+        idx = show_rofi(L({"es": "Pantallas / HDMI", "en": "Displays / HDMI", "pt": "Telas / HDMI", "fr": "Écrans / HDMI", "ru": "Экраны / HDMI"}), options)
+        if idx == -1 or idx == len(options) - 1:
+            break
+        if idx == 0:
+            mode_submenu(cur_mode)
+        elif idx == 1:
+            position_submenu(cur_pos)
+        elif idx == 2:
+            run_mgr("--set-external-polybar", "toggle")
+        elif idx == 3:
+            rename_desktop_submenu(ext_mons)
+        elif idx == 4:
+            scale_submenu(ext_scale, ext_src, ext_rp)
+        elif idx == 5:
+            run_mgr("--apply", "--force")
+
+
 def open_mouse_speed():
     script = os.path.expanduser("~/.config/bspwm/scripts/mouse_speed.py")
     if os.path.exists(script):
@@ -1980,6 +2185,7 @@ def main_menu():
         env_text = L({"es": "Entorno", "en": "Desktop", "pt": "Ambiente", "fr": "Environnement", "ru": "Окружение"})
         cursor_text = L({"es": "Cursor", "en": "Cursor", "pt": "Cursor", "fr": "Curseur", "ru": "Курсор"})
         mouse_text = L({"es": "Mouse / Velocidad", "en": "Mouse / Speed", "pt": "Mouse / Velocidade", "fr": "Souris / Vitesse", "ru": "Мышь / Скорость"})
+        displays_text = L({"es": "Pantallas / HDMI", "en": "Displays / HDMI", "pt": "Telas / HDMI", "fr": "Écrans / HDMI", "ru": "Экраны / HDMI"})
         wallpaper_text = L({"es": "Fondo", "en": "Wallpaper", "pt": "Papel de Parede", "fr": "Fond d'écran", "ru": "Обои"})
         lock_text = L({"es": "Pantalla de Bloqueo", "en": "Lock Screen", "pt": "Tela de Bloqueio", "fr": "Écran de verrouillage", "ru": "Экран блокировки"})
         whisper_text = L({"es": "Dictado (Whisper)", "en": "Dictation (Whisper)", "pt": "Ditado (Whisper)", "fr": "Dictée (Whisper)", "ru": "Диктовка (Whisper)"})
@@ -1992,6 +2198,7 @@ def main_menu():
             f"󰕮 {env_text}",
             f"{ICON_CURSOR} {cursor_text}",
             f"{ICON_MOUSE} {mouse_text}",
+            f"{ICON_SCREEN} {displays_text}",
             f"{ICON_WALLPAPER} {wallpaper_text}",
             f"{ICON_LOCK} {lock_text}",
             f"{ICON_WHISPER} {whisper_text}"
@@ -2016,10 +2223,12 @@ def main_menu():
             open_mouse_speed()
             break
         elif idx == 6:
-            wallpaper_menu()
+            displays_menu()
         elif idx == 7:
-            lockscreen_menu()
+            wallpaper_menu()
         elif idx == 8:
+            lockscreen_menu()
+        elif idx == 9:
             whisper_menu()
         else:
             break
@@ -2142,6 +2351,8 @@ def main():
             whisper_menu()
         elif sys.argv[1] == "mouse":
             open_mouse_speed()
+        elif sys.argv[1] in ("displays", "monitors"):
+            displays_menu()
         return
     main_menu()
 

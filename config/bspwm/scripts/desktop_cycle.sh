@@ -10,7 +10,8 @@ get_occupied_visible() {
 
 cycle_occupied() {
     local current=$(bspc query -D -d focused --names)
-    local desktops=($(get_occupied_visible))
+    local desktops=()
+    mapfile -t desktops < <(get_occupied_visible)
     local count=${#desktops[@]}
 
     if [ $count -eq 0 ]; then

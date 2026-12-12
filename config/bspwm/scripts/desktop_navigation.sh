@@ -4,9 +4,10 @@
 DIRECTION=$1 # "next" o "prev"
 CURRENT=$(bspc query -D -d focused --names)
 
-# Obtenemos la lista de escritorios que NO empiezan con 'F'
-DESKTOPS=($(bspc query -D --names | grep -v '^F'))
+# Obtenemos la lista de escritorios del monitor enfocado que NO empiezan con 'F'
+mapfile -t DESKTOPS < <(bspc query -D -m focused --names | grep -v '^F')
 COUNT=${#DESKTOPS[@]}
+[ "$COUNT" -eq 0 ] && exit 0
 
 for i in "${!DESKTOPS[@]}"; do
     if [[ "${DESKTOPS[$i]}" == "$CURRENT" ]]; then

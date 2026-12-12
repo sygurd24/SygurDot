@@ -112,3 +112,23 @@ La solución quirúrgica implementada requiere desactivar estrictamente estas pr
 
 2. **Actualización y Limpieza:**
    Se aplicaron los cambios en el sistema con `sudo update-grub`. Para garantizar la limpieza del entorno, se removieron todas las alteraciones experimentales ("sincronizaciones extremas") hechas en archivos como `10-hibrido.conf` y `picom.conf` devolviéndolas a la configuración original estándar y segura del sistema. Al reiniciar, los congelamientos intermitentes y el *deadlock* de renderizado desaparecieron por completo.
+
+---
+
+## Incidente: Monitor HDMI Sin Imagen y Desfase de Escala en Portátil Híbrido con `bspwm` (Reverse PRIME AMD + NVIDIA)
+
+### Descripción de los Síntomas
+1. Al conectar un monitor externo por HDMI (por ejemplo, un monitor `1366x768` conectado al puerto físico cableado a la GPU NVIDIA RTX 5050), la pantalla externa permanecía sin señal (`Disp.A: Off` en `nvidia-smi`), aunque Xorg y `xrandr` sí detectaban la salida `HDMI-1-0` como `connected`.
+2. Al activar manualmente la salida con `xrandr`, no aparecía Polybar en el segundo monitor, el fondo quedaba negro hasta repintarlo con `feh` y los elementos visuales (ventanas, textos, cursor) se veían ~1.6× más grandes en el monitor `1366x768` de 18.5" frente al panel `1920x1080` de 15.6" del portátil.
+
+### Anatomía del Problema
+1. **Reverse PRIME sin activación automática en `bspwm`:** En la topología híbrida (`10-hibrido.conf` con `AllowNVIDIAGPUScreens`), la dGPU NVIDIA arranca con `Option "AllowEmptyInitialConfiguration"` (modo `NULL`). Como `bspwm` no incluye un demonio de hotplug RandR, las salidas externas nunca reciben CRTC ni modo al conectarse o al iniciar sesión.
+2. **Sysfs DRM silencioso sin `nvidia-drm.modeset=1`:** Debido a que `nvidia-drm.modeset=1` se omite deliberadamente en Blackwell para evitar bloqueos, el driver X11 de NVIDIA gestiona la salida mediante `nvidia-modeset` y `/sys/class/drm/card1-HDMI-A-1/status` permanece en `disconnected` incluso con imagen activa. Por ello, las reglas `udev` basadas en `drm` no disparan hotplug en este equipo.
+3. **Diferencia física de densidad (PPI) y recorte al escalar por Reverse PRIME en X11:** X11 comparte un único DPI global (`Xft.dpi: 115` en `.Xresources`), por lo que en un monitor externo `1366x768` (~85 PPI) frente a `1920x1080` (~142 PPI) cada píxel es ~1.67× más grande físicamente. Sin embargo, al intentar aplicar `xrandr --scale > 1.0` sobre una salida **Reverse PRIME (`NVIDIA-G0` `Sink Output`)**, el driver X11 de NVIDIA ignora la matriz de transformación CRTC y escanea solo la esquina superior izquierda `1366x768` en relación 1:1, recortando tanto Polybar como las ventanas fuera del borde físico del monitor.
+
+### La Solución Definitiva (Portable en Espacio de Usuario)
+Sin modificar drivers, GRUB, kernel ni `10-hibrido.conf`, se integró `monitor-manager` (`config/bspwm/scripts/monitor_manager.py`):
+1. **Enlace Reverse PRIME automático:** Detecta dinámicamente proveedores `Sink Output` no asociados en `xrandr --listproviders` y los enlaza al `Source Output` primario (`--setprovideroutputsource`) cuando es necesario, manteniéndose inocuo en equipos con una sola GPU.
+2. **Hotplug real por X11 RandR (0% CPU):** Escucha directamente `RRScreenChangeNotify` y `RROutputChangeNotify` mediante `libX11`/`libXrandr` (`ctypes`), funcionando por igual en AMD, Intel y NVIDIA Reverse PRIME.
+3. **Protección anti-recorte en Reverse PRIME:** Detecta automáticamente por rango de CRTC qué salidas pertenecen a un proveedor `Sink Output` (Reverse PRIME) y mantiene siempre escala nativa `1.0x` (y resolución común compartida en modo espejo), evitando cualquier desbordamiento de ventanas o barras. En pantallas directas (no Reverse PRIME) permite configurar escala por monitor (EDID) en `~/.config/dotfiles/monitors.json`.
+4. **Integración completa con `bspwm`, Polybar espejada y fondo dinámico:** Ordena el monitor principal primero (`bspc wm -O`), asigna un escritorio limpio por monitor externo (`Desktop`, o `Desktop 1` / `Desktop 2` con múltiples pantallas, renombrable desde `Super + Alt + Space` → **Pantallas / HDMI**), permite alternar entre monitores con `Ctrl + Shift + Tab`, rescata ventanas al desconectar, muestra la misma Polybar (en variante `[bar/compact]` para `<1600px`/`<900px`) activable o desactivable en monitores externos (ajustando `top_padding` a `0` al ocultarla), y repinta `feh` al instante.

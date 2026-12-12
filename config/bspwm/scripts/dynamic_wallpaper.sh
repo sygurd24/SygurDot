@@ -84,7 +84,21 @@ update_wallpaper() {
     fi
 }
 
+repaint_wallpaper() {
+    if [ -f "$STATE_FILE" ]; then
+        CUR_IMG=$(cat "$STATE_FILE" 2>/dev/null)
+        if [ -n "$CUR_IMG" ] && [ -f "$CUR_IMG" ]; then
+            feh --bg-fill --no-fehbg "$CUR_IMG"
+            return 0
+        fi
+    fi
+    rm -f "$STATE_FILE"
+    update_wallpaper
+}
+
 trap 'update_wallpaper' USR1
+trap 'repaint_wallpaper' USR2
+trap 'pkill -P $$ 2>/dev/null; exit 0' TERM INT
 
 update_wallpaper
 

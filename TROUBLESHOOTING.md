@@ -112,3 +112,24 @@ The surgical solution implemented requires strictly deactivating these problemat
 
 2. **Update and Cleanup:**
    The changes were applied to the system with `sudo update-grub`. To guarantee the cleanliness of the environment, all experimental alterations ("extreme synchronizations") made in files like `10-hibrido.conf` and `picom.conf` were removed, returning them to the original standard and safe system configuration. Upon reboot, the intermittent freezes and rendering *deadlock* disappeared completely.
+
+---
+
+## Incident: No Signal on External HDMI Monitor and DPI/Scale Mismatch under `bspwm` (Hybrid AMD + NVIDIA Reverse PRIME)
+
+### Symptom Description
+1. When connecting an external HDMI monitor (e.g., a `1366x768` display wired physically to the NVIDIA RTX 5050 dGPU), the external screen showed no signal (`Disp.A: Off` in `nvidia-smi`), even though Xorg and `xrandr` detected `HDMI-1-0` as `connected`.
+2. After manually activating the output with `xrandr`, Polybar did not appear on the secondary screen, the background remained black until repainted with `feh`, and UI elements/cursor appeared ~1.6× larger on the 18.5" `1366x768` monitor compared to the 15.6" `1920x1080` laptop panel.
+
+### Anatomy of the Problem
+1. **Reverse PRIME outputs stay off in `bspwm`:** Under the hybrid Xorg layout (`10-hibrido.conf` with `AllowNVIDIAGPUScreens`), the NVIDIA GPU screen starts with `Option "AllowEmptyInitialConfiguration"` (`NULL` mode). Because `bspwm` has no built-in RandR hotplug daemon, external outputs are never assigned a CRTC/mode at login or hotplug.
+2. **DRM sysfs stays disconnected without `nvidia-drm.modeset=1`:** Because `nvidia-drm.modeset=1` is intentionally omitted on Blackwell for stability, NVIDIA's X11 driver drives the output via `nvidia-modeset` while `/sys/class/drm/card1-HDMI-A-1/status` remains `disconnected` even when active. Consequently, `udev` DRM rules do not reliably trigger hotplug on this topology.
+3. **Physical PPI mismatch and Reverse PRIME scaling crop under X11:** X11 shares a single global DPI (`Xft.dpi: 115` in `.Xresources`), making pixels physically ~1.67× larger on a `1366x768` (~85 PPI) external monitor beside a `1920x1080` (~142 PPI) laptop panel. However, applying `xrandr --scale > 1.0` on an **NVIDIA Reverse PRIME (`Sink Output`)** display causes NVIDIA's X11 scanout path to ignore the RandR CRTC transform matrix and display only the top-left `1366x768` corner at 1:1, cropping both Polybar and tiled windows off-screen.
+
+### The Definitive Solution (Portable User-Space Integration)
+Without altering drivers, GRUB, kernel parameters, or `10-hibrido.conf`, `monitor-manager` (`config/bspwm/scripts/monitor_manager.py`) was integrated into the dotfiles:
+1. **Automatic Reverse PRIME binding:** Dynamically detects unassociated `Sink Output` providers via `xrandr --listproviders` and binds them to the primary `Source Output` (`--setprovideroutputsource`) when needed, remaining a no-op on single-GPU systems.
+2. **Zero-CPU X11 RandR hotplug watcher:** Listens directly for `RRScreenChangeNotify` and `RROutputChangeNotify` via `libX11`/`libXrandr` (`ctypes`), working identically on AMD, Intel, and NVIDIA Reverse PRIME setups.
+3. **Reverse PRIME crop guard:** Automatically detects via provider CRTC ranges which outputs belong to a `Sink Output` (Reverse PRIME) provider and keeps them at crisp native `1.0x` (using a shared native resolution in mirror mode) so windows and bars never overflow off-screen. Direct (non-Reverse-PRIME) outputs retain full per-monitor EDID scale customization in `~/.config/dotfiles/monitors.json`.
+4. **Full `bspwm`, mirrored Polybar, and wallpaper integration:** Keeps the primary monitor first (`bspc wm -O`), assigns a clean external desktop per display (`Desktop`, or `Desktop 1` / `Desktop 2` with multiple externals, renameable under `Super + Alt + Space` → **Displays / HDMI**), enables `Ctrl + Shift + Tab` Alt+Tab-style monitor switching, rescues open windows on unplug, mirrors the same Polybar workspace/module view (using `[bar/compact]` on `<1600px`/`<900px` displays) with a toggle to hide/show Polybar on external displays (setting `top_padding 0` when hidden), and repaints `feh` immediately.
+

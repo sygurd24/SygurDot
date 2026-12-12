@@ -66,13 +66,13 @@ super + ctrl + {m,x,y,z}
 # focus/swap
 #
 
-# focus the node in the given direction
+# focus the node in the given direction (falls back to adjacent monitor if empty)
 super + {h,j,k,l}
-	bspc node -f {west,south,north,east}
+	bspc node -f {west,south,north,east} || bspc monitor -f {west,south,north,east}
 
-# move the node in the given direction
+# move the node in the given direction (or send to adjacent monitor at edge)
 super + shift + {h,j,k,l}
-	bspc node -n {west,south,north,east}
+	bspc node -n {west,south,north,east} || bspc node -m {west,south,north,east} --follow
 
 # focus the next/previous window in the current desktop
 super + {_,shift + }c
@@ -95,6 +95,10 @@ alt + Tab
 ~@Alt_R
 	rm -f /tmp/bspwm_alt_tab_state
 
+# Alternar entre monitores / Desktops externos (estilo Alt+Tab, sin capturar Control globalmente)
+ctrl + shift + {Tab,ISO_Left_Tab}
+	"$HOME/.config/bspwm/scripts/monitor_cycle.sh"
+
 # focus or send to the given desktop
 super + {_,shift + }{1-9,0}
 	bspc {desktop -f,node -d} '^{1-9,10}'
@@ -111,9 +115,9 @@ super + {_,shift + }{F1,F2,F3,F4,F5,F6,F7,F8,F9,F10,F11,F12}
 super + ctrl + {h,j,k,l}
 	bspc node -p {west,south,north,east}
 
-# Move window (Grafting) - Super + Alt + Ctrl + Arrows
+# Move window (Grafting) - Super + Alt + Ctrl + Arrows (or send to adjacent monitor at edge)
 super + alt + ctrl + {Left,Down,Up,Right}
-	bspc node -n {west,south,north,east}
+	bspc node -n {west,south,north,east} || bspc node -m {west,south,north,east} --follow
 
 # cancel the preselection for the focused node
 super + ctrl + space
@@ -140,9 +144,9 @@ super + alt + shift + {Left,Down,Up,Right}
 super + shift + {Left,Down,Up,Right}
 	bspc node -v {-20 0,0 20,0 -20,20 0}
 
-# focus the node in the given direction (Standard Arrows)
+# focus the node in the given direction (Standard Arrows, falls back to adjacent monitor if empty)
 super + {Left,Down,Up,Right}
-	bspc node -f {west,south,north,east}
+	bspc node -f {west,south,north,east} || bspc monitor -f {west,south,north,east}
 
 # --- Aplicaciones ---
 

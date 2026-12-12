@@ -8,6 +8,13 @@ exec > /tmp/bspwmrc.log 2>&1
 # 1. VISUAL STARTUP (Prioridad máxima para reducir pantalla negra)
 # ==========================================================
 xsetroot -cursor_name left_ptr
+
+# Configurar monitores (incluyendo HDMI / Reverse PRIME) antes de pintar fondo y Polybar
+MONITORS_CONFIGURED=0
+if [ -x "$HOME/.config/bspwm/scripts/monitor_manager.py" ]; then
+    "$HOME/.config/bspwm/scripts/monitor_manager.py" --apply --no-reload && MONITORS_CONFIGURED=1
+fi
+
 killall -q force_time_sync.sh dynamic_wallpaper.sh
 rm -f /tmp/current_wallpaper_state
 "$HOME/.config/bspwm/scripts/dynamic_wallpaper.sh" &
@@ -53,7 +60,13 @@ pkill -x greenclip 2>/dev/null
 rm -f ~/.cache/greenclip.history
 "$HOME/.local/bin/greenclip" daemon &
 
-bspc monitor -d I II III IV V VI VII VIII IX X F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12
+bspc config remove_disabled_monitors   true
+bspc config remove_unplugged_monitors  true
+bspc config merge_overlapping_monitors true
+
+if [ "${MONITORS_CONFIGURED:-0}" -ne 1 ]; then
+    bspc monitor -d I II III IV V VI VII VIII IX X F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12
+fi
 
 bspc config border_width         2
 bspc config window_gap          12
@@ -124,6 +137,10 @@ pgrep -f border_animator.py && pkill -f border_animator.py
 # Mouse Speed (aplica perfiles guardados y vigila reconexiones USB si hay perfiles activos)
 pkill -f "mouse_speed\.py --watch" 2>/dev/null || true
 "$HOME/.config/bspwm/scripts/mouse_speed.py" --startup &
+
+# Monitor Manager (vigila eventos X11 RandR para hotplug HDMI/DP en equipos híbridos o simples)
+pkill -f "^python3 .*monitor_manager\.py --watch$" 2>/dev/null || true
+"$HOME/.config/bspwm/scripts/monitor_manager.py" --watch &
 
 (
     systemctl --user import-environment DISPLAY XAUTHORITY TZ

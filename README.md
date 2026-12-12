@@ -136,11 +136,13 @@ Si notas que los módulos de la batería o del Wi-Fi no aparecen en tu panel, se
 | `Super + Shift + {1-9, 0}` | Mover Ventana al Escritorio |
 | `Super + {F1-F12}` | Cambiar al Escritorio Oculto |
 | `Super + Shift + {F1-F12}` | Mover Ventana al Escritorio Oculto |
+| `Ctrl + Shift + Tab` | Alternar entre Monitores / Escritorios Externos (estilo Alt+Tab) |
 | `Super + W` | Cerrar Ventana Enfocada |
 | `Super + Shift + W` | Matar Ventana |
 
 ## Características Especiales (Scripts Personalizados)
 
+- **Gestor Multimonitor / HDMI (`monitor-manager`)**: Detecta y activa automáticamente pantallas externas por HDMI/DisplayPort al iniciar sesión y en caliente mediante eventos X11 RandR (incluyendo enlace automático Reverse PRIME y protección anti-recorte en laptops híbridas AMD/Intel + NVIDIA), Polybar espejada/compacta activable o desactivable en el monitor externo, escritorio dedicado renombrable (`Desktop`, `Desktop 1`, `Desktop 2`...), alternancia rápida con `Ctrl + Shift + Tab` y menú en `Super + Alt + Space` → **Pantallas / HDMI**.
 - **Control de Velocidad del Mouse (`Mouse Speed`)**: Interfaz gráfica (GTK3) y CLI (`mouse-speed`) para listar mouses/touchpads conectados, ajustar aceleración (`Plana`/`Adaptativa`), velocidad (`libinput`), multiplicador extra, probar sensibilidad en vivo y reaplicar perfiles automáticamente al iniciar sesión o reconectar el USB (disponible desde Rofi y `Super + Alt + Space`).
 - **Guardia de Privacidad Bluetooth**: Pausa automáticamente todo el audio cuando un dispositivo Bluetooth se desconecta.
 - **Entrada Dinámica de Cava**: Sincroniza la entrada de Cava con la salida de audio predeterminada.

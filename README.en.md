@@ -136,11 +136,13 @@ If you notice that your battery or network modules are not showing up properly o
 | `Super + Shift + {1-9, 0}` | Move Window to Desktop |
 | `Super + {F1-F12}` | Switch to Hidden Desktop |
 | `Super + Shift + {F1-F12}` | Move Window to Hidden Desktop |
+| `Ctrl + Shift + Tab` | Switch between Monitors / External Desktops (Alt+Tab style) |
 | `Super + W` | Close Focused Window |
 | `Super + Shift + W` | Kill Window |
 
 ## Special Features (Custom Scripts)
 
+- **Multi-Monitor / HDMI Manager (`monitor-manager`)**: Automatically detects and activates external HDMI/DisplayPort displays at login and on hotplug via X11 RandR events (including automatic Reverse PRIME provider binding and anti-crop protection on hybrid AMD/Intel + NVIDIA laptops), toggleable mirrored/compact Polybar on external displays, renameable external desktops (`Desktop`, `Desktop 1`, `Desktop 2`...), quick switching with `Ctrl + Shift + Tab`, and a menu under `Super + Alt + Space` → **Displays / HDMI**.
 - **Mouse Speed Controller (`Mouse Speed`)**: GTK3 GUI and CLI (`mouse-speed`) to view connected mice/touchpads, tune acceleration profile (`Flat`/`Adaptive`), `libinput` speed, extra matrix multiplier, test sensitivity live, and auto-reapply saved profiles on login or USB reconnect (accessible via Rofi and `Super + Alt + Space`).
 - **Bluetooth Privacy Guard**: Automatically pauses all audio when a Bluetooth device is disconnected.
 - **Cava Dynamic Input**: Synchronizes Cava input with the default audio output.
