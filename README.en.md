@@ -141,6 +141,7 @@ If you notice that your battery or network modules are not showing up properly o
 
 ## Special Features (Custom Scripts)
 
+- **Mouse Speed Controller (`Mouse Speed`)**: GTK3 GUI and CLI (`mouse-speed`) to view connected mice/touchpads, tune acceleration profile (`Flat`/`Adaptive`), `libinput` speed, extra matrix multiplier, test sensitivity live, and auto-reapply saved profiles on login or USB reconnect (accessible via Rofi and `Super + Alt + Space`).
 - **Bluetooth Privacy Guard**: Automatically pauses all audio when a Bluetooth device is disconnected.
 - **Cava Dynamic Input**: Synchronizes Cava input with the default audio output.
 - **Force Time Sync**: Synchronizes system time on startup.

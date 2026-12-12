@@ -34,6 +34,7 @@ ICON_RU = "󰗊 RU "
 ICON_POLYBAR = "󱓡 "
 ICON_TEMP = " "
 ICON_CURSOR = "󰆿 "
+ICON_MOUSE = "󰍽 "
 ICON_WALLPAPER = "󰸉 "
 ICON_LOCK = "󰌾 "
 ICON_SCREEN = "󰹑 "
@@ -1946,6 +1947,31 @@ def whisper_menu():
             ])
 
 
+def open_mouse_speed():
+    script = os.path.expanduser("~/.config/bspwm/scripts/mouse_speed.py")
+    if os.path.exists(script):
+        subprocess.Popen(
+            [script],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    else:
+        subprocess.Popen([
+            "notify-send",
+            "Mouse Speed",
+            L({
+                "es": "No se encontró mouse_speed.py",
+                "en": "mouse_speed.py not found",
+                "pt": "mouse_speed.py não encontrado",
+                "fr": "mouse_speed.py introuvable",
+                "ru": "mouse_speed.py не найден",
+            }),
+            "-i", "input-mouse",
+        ])
+
+
 def main_menu():
     while True:
         lang_text = L({"es": "Idioma", "en": "Language", "pt": "Idioma", "fr": "Langue", "ru": "Язык"})
@@ -1953,6 +1979,7 @@ def main_menu():
         kb_text = L({"es": "Teclado", "en": "Keyboard", "pt": "Teclado", "fr": "Clavier", "ru": "Клавиатура"})
         env_text = L({"es": "Entorno", "en": "Desktop", "pt": "Ambiente", "fr": "Environnement", "ru": "Окружение"})
         cursor_text = L({"es": "Cursor", "en": "Cursor", "pt": "Cursor", "fr": "Curseur", "ru": "Курсор"})
+        mouse_text = L({"es": "Mouse / Velocidad", "en": "Mouse / Speed", "pt": "Mouse / Velocidade", "fr": "Souris / Vitesse", "ru": "Мышь / Скорость"})
         wallpaper_text = L({"es": "Fondo", "en": "Wallpaper", "pt": "Papel de Parede", "fr": "Fond d'écran", "ru": "Обои"})
         lock_text = L({"es": "Pantalla de Bloqueo", "en": "Lock Screen", "pt": "Tela de Bloqueio", "fr": "Écran de verrouillage", "ru": "Экран блокировки"})
         whisper_text = L({"es": "Dictado (Whisper)", "en": "Dictation (Whisper)", "pt": "Ditado (Whisper)", "fr": "Dictée (Whisper)", "ru": "Диктовка (Whisper)"})
@@ -1964,6 +1991,7 @@ def main_menu():
             f"{ICON_KB} {kb_text}",
             f"󰕮 {env_text}",
             f"{ICON_CURSOR} {cursor_text}",
+            f"{ICON_MOUSE} {mouse_text}",
             f"{ICON_WALLPAPER} {wallpaper_text}",
             f"{ICON_LOCK} {lock_text}",
             f"{ICON_WHISPER} {whisper_text}"
@@ -1985,10 +2013,13 @@ def main_menu():
         elif idx == 4:
             cursor_submenu()
         elif idx == 5:
-            wallpaper_menu()
+            open_mouse_speed()
+            break
         elif idx == 6:
-            lockscreen_menu()
+            wallpaper_menu()
         elif idx == 7:
+            lockscreen_menu()
+        elif idx == 8:
             whisper_menu()
         else:
             break
@@ -2109,6 +2140,8 @@ def main():
             lockscreen_menu()
         elif sys.argv[1] == "whisper":
             whisper_menu()
+        elif sys.argv[1] == "mouse":
+            open_mouse_speed()
         return
     main_menu()
 

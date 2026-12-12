@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Mouse Speed
+Name[es]=Velocidad del Mouse
+Comment=View connected mice and adjust speed, acceleration, and sensitivity
+Comment[es]=Ver mouses conectados y ajustar velocidad, aceleración y sensibilidad
+Exec=sh -c "exec \\$HOME/.config/bspwm/scripts/mouse_speed.py"
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=mouse;raton;velocidad;sensibilidad;speed;sensitivity;dpi;accel;xinput;touchpad;
+StartupWMClass=MouseSpeed

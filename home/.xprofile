@@ -5,6 +5,12 @@ export XDG_CURRENT_DESKTOP=bspwm
 export XDG_SESSION_DESKTOP=bspwm
 export XDG_SESSION_TYPE=x11
 
+# Ensure user local binaries are in PATH for X11 apps, Rofi, and sxhkd
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+
 # Load user locale and timezone
 [ -f "$HOME/.config/dotfiles/locale.sh" ] && . "$HOME/.config/dotfiles/locale.sh"
 

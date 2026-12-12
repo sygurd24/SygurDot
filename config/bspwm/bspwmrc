@@ -96,6 +96,8 @@ pgrep -f cava-dynamic.py > /dev/null || "$HOME/.config/polybar/scripts/cava-dyna
 
 # Mixer de Audio (Pavucontrol) - Flotante y centrado
 bspc rule -a Pavucontrol state=floating center=true
+# Control de velocidad del mouse (Mouse Speed) - Flotante y centrado
+bspc rule -a MouseSpeed state=floating center=true
 # Volume slider (Yad) - Flotante
 bspc rule -a VolumeSlider state=floating
 bspc rule -a MicSlider state=floating
@@ -118,6 +120,10 @@ pgrep -f border_animator.py && pkill -f border_animator.py
 
 # Whisper dictation daemon (solo precarga si el usuario eligio modo 'instant')
 "$HOME/.config/bspwm/scripts/whisper_dictate.py" --startup &
+
+# Mouse Speed (aplica perfiles guardados y vigila reconexiones USB si hay perfiles activos)
+pkill -f "mouse_speed\.py --watch" 2>/dev/null || true
+"$HOME/.config/bspwm/scripts/mouse_speed.py" --startup &
 
 (
     systemctl --user import-environment DISPLAY XAUTHORITY TZ

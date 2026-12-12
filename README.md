@@ -141,6 +141,7 @@ Si notas que los módulos de la batería o del Wi-Fi no aparecen en tu panel, se
 
 ## Características Especiales (Scripts Personalizados)
 
+- **Control de Velocidad del Mouse (`Mouse Speed`)**: Interfaz gráfica (GTK3) y CLI (`mouse-speed`) para listar mouses/touchpads conectados, ajustar aceleración (`Plana`/`Adaptativa`), velocidad (`libinput`), multiplicador extra, probar sensibilidad en vivo y reaplicar perfiles automáticamente al iniciar sesión o reconectar el USB (disponible desde Rofi y `Super + Alt + Space`).
 - **Guardia de Privacidad Bluetooth**: Pausa automáticamente todo el audio cuando un dispositivo Bluetooth se desconecta.
 - **Entrada Dinámica de Cava**: Sincroniza la entrada de Cava con la salida de audio predeterminada.
 - **Sincronización Forzada de Tiempo**: Sincroniza la hora del sistema al inicio.
