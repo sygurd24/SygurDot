@@ -98,10 +98,13 @@ update_display() {
     echo "$PREV  $PLAY  $NEXT"
 }
 
+# Clean up child playerctl --follow if script is terminated
+trap 'pkill -P $$ 2>/dev/null' EXIT TERM INT
+
 # Initial update
 update_display
 
 # Use --follow for efficient updates
-playerctl -p "$PLAYER" status --follow | while read -r line; do
+playerctl -p "$PLAYER" status --follow 2>/dev/null | while read -r line; do
     update_display
 done

@@ -208,7 +208,7 @@ setup_battery_threshold() {
 
 
 # 1. Install dependencies
-PACKAGES="bspwm sxhkd polybar picom rofi kitty zsh thunar gvfs gvfs-backends gtk2-engines-murrine gtk2-engines-pixbuf lsd bat xinput xss-lock feh scrot maim slop imagemagick libinput-tools libnotify-bin dunst arc-theme papirus-icon-theme firefox xclip xdotool python3 python3-dbus python3-gi python3-gi-cairo python3-psutil python3-pip python3-venv python3-setuptools gir1.2-glib-2.0 gir1.2-gtk-3.0 desktop-file-utils libxkbcommon0 libxkbcommon-x11-0 cava pavucontrol btop flameshot expect network-manager nm-connection-editor bc playerctl brightnessctl bluez blueman pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils ffmpeg psmisc lsof upower git wget curl fontconfig yad xorg xinit x11-xserver-utils dbus-x11 linux-headers-amd64 build-essential libegl1-mesa-dev libgl1-mesa-dev"
+PACKAGES="bspwm sxhkd polybar picom rofi kitty zsh thunar thunar-volman udisks2 gvfs gvfs-backends exfatprogs ntfs-3g usbutils gtk2-engines-murrine gtk2-engines-pixbuf lsd bat xinput xss-lock feh scrot maim slop imagemagick libinput-tools libnotify-bin dunst arc-theme papirus-icon-theme firefox xclip xdotool python3 python3-dbus python3-gi python3-gi-cairo python3-psutil python3-pip python3-venv python3-setuptools gir1.2-glib-2.0 gir1.2-gtk-3.0 desktop-file-utils libxkbcommon0 libxkbcommon-x11-0 cava pavucontrol btop flameshot expect network-manager nm-connection-editor bc playerctl brightnessctl bluez blueman pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils ffmpeg psmisc lsof upower git wget curl fontconfig yad xorg xinit x11-xserver-utils dbus-x11 linux-headers-amd64 build-essential libegl1-mesa-dev libgl1-mesa-dev"
 
 setup_graphics() {
     log "Configuring Graphics (Hybrid or Integrated)..."
@@ -699,9 +699,9 @@ fi
 # Ensure Executable Permissions for all scripts (Polybar, bspwm, bin, etc.)
 log "Ensuring executable permissions and Linux encodings for all scripts..."
 # 1. Strip Windows UTF-8 BOM which completely breaks the Linux shebang `#!/`
-find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "*.conf" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" \) -exec perl -pi -e 's/^\xef\xbb\xbf//' {} + 2>/dev/null || true
+find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "*.conf" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec perl -pi -e 's/^\xef\xbb\xbf//' {} + 2>/dev/null || true
 # 2. Strip Windows CRLF line endings which break shebang execution paths
-find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" \) -exec sed -i 's/\r$//' {} + 2>/dev/null || true
+find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec sed -i 's/\r$//' {} + 2>/dev/null || true
 # 3. Give execution rights
 find "$DOTFILES_DIR/config" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
 find "$DOTFILES_DIR/config" -type f -name "*.py" -exec chmod +x {} + 2>/dev/null || true

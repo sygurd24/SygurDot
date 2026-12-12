@@ -77,9 +77,10 @@ def get_gpu():
     try:
         # nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
         output = subprocess.check_output(
-            "nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits",
-            shell=True,
-            text=True
+            ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
         ).strip()
         usage = int(output.split('\n')[0])
         

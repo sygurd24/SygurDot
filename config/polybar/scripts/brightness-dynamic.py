@@ -37,7 +37,12 @@ def get_brightness():
         pass
     
     try:
-        out = subprocess.check_output(["brightnessctl", "i"], text=True)
+        out = subprocess.check_output(
+            ["brightnessctl", "i"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+        )
         match = re.search(r"\((\d+)%\)", out)
         if match:
             return int(match.group(1))

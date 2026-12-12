@@ -101,6 +101,17 @@ def update_cava_config(monitor_name):
     except Exception as e:
         pass
 
+import ctypes
+import signal
+
+PR_SET_PDEATHSIG = 1
+
+def _set_pdeathsig():
+    try:
+        ctypes.CDLL("libc.so.6").prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    except Exception:
+        pass
+
 def main():
     ensure_cava_config()
     # Initial setup
@@ -109,14 +120,16 @@ def main():
         update_cava_config(current_monitor)
     
     # Listen loop
-    try:
-        with subprocess.Popen(
-            ["pactl", "subscribe"],
-            stdout=subprocess.PIPE,
-            text=True,
-            stderr=subprocess.DEVNULL
-        ) as process:
-            # We know stdout is a pipe because we requested it
+    while True:
+        process = None
+        try:
+            process = subprocess.Popen(
+                ["pactl", "subscribe"],
+                stdout=subprocess.PIPE,
+                text=True,
+                stderr=subprocess.DEVNULL,
+                preexec_fn=_set_pdeathsig,
+            )
             assert process.stdout is not None
             for line in process.stdout:
                 # Event 'change' on 'server' or 'sink'
@@ -127,9 +140,21 @@ def main():
                     if new_monitor and new_monitor != current_monitor:
                         update_cava_config(new_monitor)
                         current_monitor = new_monitor
-
-    except Exception:
-        pass
+        except KeyboardInterrupt:
+            break
+        except Exception:
+            pass
+        finally:
+            if process is not None and process.poll() is None:
+                try:
+                    process.terminate()
+                    process.wait(timeout=1)
+                except Exception:
+                    try:
+                        process.kill()
+                    except Exception:
+                        pass
+        time.sleep(1.5)
 
 
 if __name__ == "__main__":

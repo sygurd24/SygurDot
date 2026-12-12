@@ -16,7 +16,7 @@ fi
 
 # 1. Check Radio Status
 # Force C locale so nmcli output is consistent regardless of system language.
-radio_status=$(LC_ALL=C nmcli radio wifi)
+radio_status=$(LC_ALL=C nmcli radio wifi 2>/dev/null || true)
 
 if [ "$radio_status" = "disabled" ] || [ "$radio_status" = "deshabilitado" ]; then
     # Gray Strikethrough
