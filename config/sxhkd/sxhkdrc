@@ -4,7 +4,7 @@
 
 # terminal emulator
 super + Return
-	kitty
+	"$HOME/.config/bspwm/scripts/launch_on_desktop.sh" kitty
 
 # program launcher
 super + space
@@ -20,7 +20,7 @@ alt + Escape
 
 # Task Manager (btop)
 ctrl + shift + Escape
-	kitty -e btop
+	"$HOME/.config/bspwm/scripts/launch_on_desktop.sh" kitty -e btop
 
 #
 # bspwm hotkeys
@@ -152,11 +152,11 @@ super + {Left,Down,Up,Right}
 
 # Explorador de Archivos (Thunar)
 super + e
-	thunar
+	"$HOME/.config/bspwm/scripts/launch_on_desktop.sh" thunar
 
 # Navegador Firefox
 super + f
-	firefox
+	"$HOME/.config/bspwm/scripts/launch_on_desktop.sh" firefox
 
 # Pantalla Completa (Toggle)
 super + alt + s

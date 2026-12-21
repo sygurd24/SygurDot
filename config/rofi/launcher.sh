@@ -13,4 +13,9 @@ case "$LANGUAGE" in
     *) prompt="Search" ;;
 esac
 
-rofi -show drun -p "$prompt"
+LAUNCH_HELPER="$HOME/.config/bspwm/scripts/launch_on_desktop.sh"
+if [ -x "$LAUNCH_HELPER" ]; then
+    exec "$LAUNCH_HELPER" rofi -show drun -p "$prompt"
+else
+    exec rofi -show drun -p "$prompt"
+fi
