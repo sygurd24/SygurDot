@@ -155,6 +155,8 @@ Si notas que los módulos de la batería o del Wi-Fi no aparecen en tu panel, se
 Estas herramientas se encuentran en el directorio `scripts/` y se pueden ejecutar manualmente:
 - `scripts/setup_hibernate.sh`: Configurar opciones de swap e hibernación.
 - `scripts/setup_lightdm.sh`: Configurar el tema y diseño de la pantalla de inicio de sesión.
+- `scripts/setup_whatsapp.sh`: Instala Google Chrome y añade WhatsApp Web a Rofi.
+- `scripts/setup_wacli.sh`: Instala wacli, vincula WhatsApp por QR y sincroniza los chats.
 
 ## Errores
 Al tratar de hacer que el `install.sh` se encargue de instalar y configurar todo de forma automática, hubo algo en específico que se me complicó mucho... los drivers de la gráfica. Sé que por lo menos para la computadora en la que yo estoy usando este entorno actualmente (HPVICTUS15) al principio me dio unos errores pero lo logré arreglar pa' esta computadora en específico... a ti quizá te dé problemas, quizá no te los dé... como sea, tengo un archivo [Registro de errores](REGISTRO_DE_ERRORES.md) donde documenté bien este error, y otros grandes errores que tuve al configurar todo esto. Ahí lo tienes en caso de necesitarlo.

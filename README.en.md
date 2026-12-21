@@ -155,6 +155,8 @@ If you notice that your battery or network modules are not showing up properly o
 These tools are located in the `scripts/` directory and can be run manually:
 - `scripts/setup_hibernate.sh`: Configure swap and hibernation settings.
 - `scripts/setup_lightdm.sh`: Configure the login screen theme and layout.
+- `scripts/setup_whatsapp.sh`: Install Google Chrome and add WhatsApp Web to Rofi.
+- `scripts/setup_wacli.sh`: Install wacli, link WhatsApp via QR code, and sync chats.
 
 ## Errors
 Trying to make the `install.sh` take care of installing and configuring everything automatically, there was one specific thing that got really complicated for me... the graphics drivers. I know that at least for the computer I am currently using this environment on (HPVICTUS15) it gave me some errors at the beginning but I managed to fix it for this specific computer... it might give you problems, or maybe it won't... anyway, I have a file [Error log](TROUBLESHOOTING.md) where I properly documented this error, and other major errors I had while configuring all this. There you have it in case you need it.
