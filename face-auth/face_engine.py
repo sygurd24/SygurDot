@@ -14,9 +14,14 @@ from __future__ import annotations
 import fcntl
 import mmap
 import os
+import pwd
+import re
 import select
+import shutil
+import stat
 import struct
 import time
+import zipfile
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -28,15 +33,119 @@ ort.set_default_logger_severity(3)
 
 SYSTEM_OPT_DIR = Path("/opt/face-auth")
 SYSTEM_DATA_DIR = Path("/var/lib/face-auth")
+USERS_DATA_DIR = SYSTEM_DATA_DIR / "users"
 USER_DATA_DIR = Path.home() / ".local" / "share" / "face-auth"
 
 MODELS_DIR = SYSTEM_OPT_DIR / "models" if (SYSTEM_OPT_DIR / "models").exists() else USER_DATA_DIR / "models"
 EMBEDDINGS_PATH = SYSTEM_DATA_DIR / "embeddings.npz" if SYSTEM_DATA_DIR.exists() else USER_DATA_DIR / "embeddings.npz"
 DEFAULT_DEVICE = os.environ.get("FACE_AUTH_DEVICE", "")
 
+_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$")
 
-def detect_ir_device() -> str:
-    """Auto-detect an 8-bit grayscale (GREY/Y800) V4L2 IR camera device."""
+
+def is_valid_username(username: str) -> bool:
+    """Validate a local Linux username strictly to prevent path traversal or injection."""
+    if not username or not _USERNAME_RE.match(username):
+        return False
+    if ".." in username:
+        return False
+    try:
+        pwd.getpwnam(username)
+        return True
+    except KeyError:
+        return False
+
+
+def user_data_dir(username: str) -> Path:
+    if not is_valid_username(username):
+        raise ValueError(f"Invalid username: {username!r}")
+    return USERS_DATA_DIR / username
+
+
+def user_embeddings_path(username: str) -> Path:
+    return user_data_dir(username) / "embeddings.npz"
+
+
+def user_keyring_cred_path(username: str) -> Path:
+    return user_data_dir(username) / "keyring.cred"
+
+
+def user_enabled_file(username: str) -> Optional[Path]:
+    if not is_valid_username(username):
+        return None
+    try:
+        home = Path(pwd.getpwnam(username).pw_dir)
+    except KeyError:
+        return None
+    return home / ".config" / "dotfiles" / "face_auth_enabled"
+
+
+def is_user_enabled(username: str) -> bool:
+    """Safely check per-user toggle without following symlinks, FIFOs, or device nodes."""
+    flag = user_enabled_file(username)
+    if flag is None:
+        return True
+    fd = -1
+    try:
+        fd = os.open(str(flag), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return True
+        raw = os.read(fd, 32)
+        return raw.decode("utf-8", errors="ignore").strip().lower() != "off"
+    except OSError:
+        return True
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def migrate_legacy_embeddings(default_user: str) -> bool:
+    """Migrate legacy single-user /var/lib/face-auth/embeddings.npz into per-user layout."""
+    legacy_path = SYSTEM_DATA_DIR / "embeddings.npz"
+    if not legacy_path.exists() or not is_valid_username(default_user):
+        return False
+    dest = user_embeddings_path(default_user)
+    if dest.exists():
+        return False
+    try:
+        USERS_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(USERS_DATA_DIR, 0o700)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(dest.parent, 0o700)
+        tmp = dest.with_suffix(".migrating.npz")
+        shutil.copy2(str(legacy_path), str(tmp))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, dest)
+        legacy_path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def list_enrolled_users() -> list[str]:
+    """Return sorted list of valid usernames with an enrolled embeddings.npz file."""
+    users: list[str] = []
+    if not USERS_DATA_DIR.is_dir():
+        return users
+    try:
+        for entry in sorted(USERS_DATA_DIR.iterdir()):
+            if entry.is_dir() and is_valid_username(entry.name):
+                if (entry / "embeddings.npz").is_file():
+                    users.append(entry.name)
+    except OSError:
+        pass
+    return users
+
+
+def detect_ir_device() -> Optional[str]:
+    """Auto-detect an 8-bit grayscale (GREY/Y800) V4L2 IR camera device.
+
+    Returns None if no IR grayscale camera is present (never falls back to an RGB webcam).
+    """
     if DEFAULT_DEVICE and Path(DEFAULT_DEVICE).exists():
         return DEFAULT_DEVICE
 
@@ -68,7 +177,7 @@ def detect_ir_device() -> str:
     if candidates:
         candidates.sort()
         return candidates[0][1]
-    return "/dev/video2"
+    return None
 
 # Stricter security defaults (real user IR scores are ~0.70-0.85; strangers <0.25)
 DEFAULT_THRESHOLD = 0.55
@@ -450,22 +559,29 @@ def prepare_ir_frame(frame: np.ndarray) -> Optional[np.ndarray]:
 
 
 def open_ir_camera(device: Optional[str] = None):
-    """Prefer zero-overhead raw V4L2 mmap reader; fall back to OpenCV if needed."""
+    """Open dedicated grayscale IR camera via raw V4L2 mmap; fail closed on non-IR devices."""
     dev = device or detect_ir_device()
+    if not dev:
+        return None
     try:
         return RawV4L2Camera(dev)
+    except ValueError:
+        # Device is NOT an 8-bit grayscale IR sensor — never downgrade to RGB webcam
+        return None
     except Exception:
-        cap = cv2.VideoCapture(dev, cv2.CAP_V4L2)
-        if cap.isOpened():
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-        return cap
+        return None
 
 
 def load_embeddings(path: Path = EMBEDDINGS_PATH) -> Optional[np.ndarray]:
     if not path.exists():
         return None
-    data = np.load(str(path))
-    embs = data["embeddings"].astype(np.float32)
+    try:
+        with np.load(str(path)) as data:
+            embs = data["embeddings"].astype(np.float32)
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+        return None
+    if embs.size == 0:
+        return None
     if embs.ndim == 1:
         embs = embs[None, :]
     norms = np.linalg.norm(embs, axis=1, keepdims=True)
@@ -474,6 +590,12 @@ def load_embeddings(path: Path = EMBEDDINGS_PATH) -> Optional[np.ndarray]:
 
 
 def save_embeddings(embeddings: np.ndarray, path: Path = EMBEDDINGS_PATH) -> None:
+    if SYSTEM_DATA_DIR in path.parents:
+        SYSTEM_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(SYSTEM_DATA_DIR, 0o700)
+        if USERS_DATA_DIR in path.parents or path.parent == USERS_DATA_DIR:
+            USERS_DATA_DIR.mkdir(parents=True, exist_ok=True)
+            os.chmod(USERS_DATA_DIR, 0o700)
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     tmp_path = path.with_suffix(".tmp.npz")
@@ -510,7 +632,7 @@ def verify_live(
     """
     t0 = time.monotonic()
     cap = open_ir_camera(device)
-    if not cap.isOpened():
+    if cap is None or not cap.isOpened():
         return False, 0.0, int((time.monotonic() - t0) * 1000), "camera_open_failed"
 
     best_score = 0.0
@@ -522,8 +644,14 @@ def verify_live(
     had_normal_exposure = False
     effective_timeout = timeout_sec
     try:
-        while (time.monotonic() - t0) < effective_timeout:
-            ok, raw = cap.read()
+        while True:
+            remaining = effective_timeout - (time.monotonic() - t0)
+            if remaining <= 0:
+                break
+            if isinstance(cap, RawV4L2Camera):
+                ok, raw = cap.read(timeout_sec=min(1.5, max(0.05, remaining)))
+            else:
+                ok, raw = cap.read()
             if not ok or raw is None or raw.size == 0:
                 time.sleep(0.005)
                 continue

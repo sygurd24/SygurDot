@@ -3,72 +3,78 @@
 
 Security properties:
 - Designed to run as a root-isolated systemd service with read-only /opt/face-auth
-  and root-only 0600 /var/lib/face-auth/embeddings.npz.
-- Verifies client UID via kernel SO_PEERCRED (only root or authorized user allowed).
-- Enforces failed-attempt lockout (5 consecutive fails -> 60s cooldown).
+  and root-only 0700/0600 per-user storage under /var/lib/face-auth/users/<user>/.
+- Verifies client UID via kernel SO_PEERCRED:
+  - Non-root clients may only verify/query their own Linux username.
+  - Only root (uid=0, e.g. LightDM PAM) may request VERIFY_KEYRING to receive
+    the hardware-TPM2-sealed login.keyring unlock secret upon live IR match.
+- Unenrolled users are rejected in <0.2ms without activating the IR camera.
+- Enforces per-user failed-attempt lockout (5 consecutive mismatches/spoofs -> 60s cooldown).
 - Keeps buffalo_sc ONNX models pre-loaded in RAM (~65 MB, 0% CPU idle, 0% GPU).
 """
 
 from __future__ import annotations
 
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import os
 import pwd
+import shutil
 import signal
 import socket
+import stat
 import struct
+import subprocess
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from face_engine import (
-    DEFAULT_DEVICE,
     DEFAULT_REQUIRED_MATCHES,
     DEFAULT_THRESHOLD,
     DEFAULT_TOP3_THRESHOLD,
-    EMBEDDINGS_PATH,
     FaceEngine,
+    is_user_enabled,
+    is_valid_username,
+    list_enrolled_users,
     load_embeddings,
+    migrate_legacy_embeddings,
+    user_embeddings_path,
+    user_keyring_cred_path,
     verify_live,
 )
 
-def _resolve_target_user() -> str:
+
+def _resolve_default_user() -> str:
     for candidate in (os.environ.get("FACE_AUTH_USER", ""), os.environ.get("SUDO_USER", "")):
         candidate = candidate.strip()
-        if candidate and candidate not in ("root", "__TARGET_USER__"):
+        if candidate and candidate not in ("root", "__TARGET_USER__") and is_valid_username(candidate):
             return candidate
     for entry in pwd.getpwall():
-        if 1000 <= entry.pw_uid < 65534 and Path(entry.pw_dir).is_dir():
+        if 1000 <= entry.pw_uid < 65534 and Path(entry.pw_dir).is_dir() and is_valid_username(entry.pw_name):
             return entry.pw_name
     return pwd.getpwuid(os.getuid()).pw_name
 
 
-TARGET_USER = _resolve_target_user()
-try:
-    _PW = pwd.getpwnam(TARGET_USER)
-    TARGET_UID = _PW.pw_uid
-    TARGET_HOME = Path(_PW.pw_dir)
-except KeyError:
-    TARGET_UID = os.getuid()
-    TARGET_HOME = Path.home()
-
+DEFAULT_USER = _resolve_default_user()
 SOCK_PATH = Path(os.environ.get("FACE_AUTH_SOCK", "/run/face-auth/face-auth.sock"))
-ENROLLED_MARKER = SOCK_PATH.parent / "enrolled"
-ENABLED_FILE = TARGET_HOME / ".config" / "dotfiles" / "face_auth_enabled"
+LEGACY_ENROLLED_MARKER = SOCK_PATH.parent / "enrolled"
 
 MAX_CONSECUTIVE_FAILS = 5
 LOCKOUT_SECONDS = 60.0
 
-
-def is_enabled() -> bool:
-    if not ENABLED_FILE.exists():
-        return True
-    try:
-        return ENABLED_FILE.read_text().strip().lower() != "off"
-    except OSError:
-        return True
+# Non-spoof reasons (e.g. nobody sitting in front of camera on LightDM auto-scan,
+# or IR auto-exposure settling after hibernate) should not trigger brute-force lockout.
+NON_LOCKOUT_REASONS = frozenset({
+    "overexposed_warmup",
+    "no_face",
+    "no_ir_frames",
+    "camera_open_failed",
+})
 
 
 def get_peer_uid(conn: socket.socket) -> Optional[int]:
@@ -80,110 +86,319 @@ def get_peer_uid(conn: socket.socket) -> Optional[int]:
         return None
 
 
+def decrypt_keyring_secret(username: str) -> Optional[bytes]:
+    """Unseal per-user login.keyring password stored via systemd-creds (TPM2+host)."""
+    try:
+        cred_path = user_keyring_cred_path(username)
+    except ValueError:
+        return None
+
+    try:
+        st = os.lstat(cred_path)
+    except OSError:
+        return None
+
+    # Enforce strict root-only regular file (anti-tampering / anti-symlink)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or (st.st_mode & 0o077) != 0:
+        print(f"face-auth: refusing insecure keyring credential file for user={username}", flush=True)
+        return None
+
+    systemd_creds = shutil.which("systemd-creds") or "/usr/bin/systemd-creds"
+    try:
+        proc = subprocess.run(
+            [
+                systemd_creds,
+                "decrypt",
+                "--newline=no",
+                f"--name=face-auth-keyring-{username}",
+                str(cred_path),
+                "-",
+            ],
+            capture_output=True,
+            timeout=5.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"face-auth: systemd-creds decrypt error for user={username}: {exc}", flush=True)
+        return None
+
+    if proc.returncode != 0 or not proc.stdout:
+        print(
+            f"face-auth: systemd-creds decrypt failed for user={username} (rc={proc.returncode})",
+            flush=True,
+        )
+        return None
+
+    return proc.stdout
+
+
 class FaceAuthDaemon:
     def __init__(self) -> None:
+        if os.geteuid() == 0:
+            if migrate_legacy_embeddings(DEFAULT_USER):
+                print(
+                    f"face-auth: migrated legacy embeddings.npz to per-user storage for user={DEFAULT_USER}",
+                    flush=True,
+                )
         self.engine = FaceEngine()
-        self.enrolled: Optional[np.ndarray] = None
-        self.enrolled_mtime: float = 0.0
+        self.enrolled_cache: dict[str, tuple[np.ndarray, float]] = {}
+        self.state_lock = threading.RLock()
         self.verify_lock = threading.Lock()
         self.running = True
-        self.consecutive_fails: int = 0
-        self.lockout_until: float = 0.0
-        self._reload_embeddings_if_needed()
+        self.consecutive_fails: dict[str, int] = {}
+        self.lockout_until: dict[str, float] = {}
+        self._reload_all_embeddings()
 
-    def _sync_enrolled_marker(self) -> None:
+    def _sync_enrolled_markers(self) -> None:
         try:
-            ENROLLED_MARKER.parent.mkdir(parents=True, exist_ok=True)
-            if self.enrolled is not None and self.enrolled.shape[0] > 0:
-                ENROLLED_MARKER.touch(exist_ok=True)
-                os.chmod(ENROLLED_MARKER, 0o644)
-            elif ENROLLED_MARKER.exists():
-                ENROLLED_MARKER.unlink()
+            SOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+            enrolled_users = set(list_enrolled_users())
+
+            # Keep legacy /run/face-auth/enrolled marker synced for existing scripts (e.g. lock.sh)
+            if enrolled_users:
+                LEGACY_ENROLLED_MARKER.touch(exist_ok=True)
+                os.chmod(LEGACY_ENROLLED_MARKER, 0o644)
+            elif LEGACY_ENROLLED_MARKER.exists():
+                LEGACY_ENROLLED_MARKER.unlink()
+
+            # Sync per-user markers: /run/face-auth/enrolled.<username>
+            for user in enrolled_users:
+                marker = SOCK_PATH.parent / f"enrolled.{user}"
+                marker.touch(exist_ok=True)
+                os.chmod(marker, 0o644)
+
+            for existing in SOCK_PATH.parent.glob("enrolled.*"):
+                user = existing.name[len("enrolled.") :]
+                if user not in enrolled_users:
+                    existing.unlink(missing_ok=True)
         except OSError:
             pass
 
-    def _reload_embeddings_if_needed(self) -> Optional[np.ndarray]:
-        if not EMBEDDINGS_PATH.exists():
-            self.enrolled = None
-            self.enrolled_mtime = 0.0
-            self._sync_enrolled_marker()
+    def _reload_user_embeddings(self, username: str) -> Optional[np.ndarray]:
+        if not is_valid_username(username):
             return None
+        path = user_embeddings_path(username)
+        with self.state_lock:
+            if not path.is_file():
+                self.enrolled_cache.pop(username, None)
+                self._sync_enrolled_markers()
+                return None
+            try:
+                st = path.stat()
+                cached = self.enrolled_cache.get(username)
+                if cached is not None and cached[1] == st.st_mtime:
+                    return cached[0]
+                embs = load_embeddings(path)
+                if embs is None or embs.shape[0] == 0:
+                    self.enrolled_cache.pop(username, None)
+                    self._sync_enrolled_markers()
+                    return None
+                self.enrolled_cache[username] = (embs, st.st_mtime)
+                self._sync_enrolled_markers()
+                return embs
+            except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile):
+                self.enrolled_cache.pop(username, None)
+                return None
+
+    def _reload_all_embeddings(self) -> int:
+        total = 0
+        with self.state_lock:
+            active_users = set(list_enrolled_users())
+            for stale in list(self.enrolled_cache.keys()):
+                if stale not in active_users:
+                    self.enrolled_cache.pop(stale, None)
+            for user in active_users:
+                embs = self._reload_user_embeddings(user)
+                if embs is not None:
+                    total += int(embs.shape[0])
+            self._sync_enrolled_markers()
+        return total
+
+    def _remaining_lockout(self, username: str) -> int:
+        with self.state_lock:
+            until = self.lockout_until.get(username, 0.0)
+            rem = until - time.monotonic()
+            if rem > 0:
+                return int(rem) + 1
+            if until > 0:
+                self.lockout_until[username] = 0.0
+                self.consecutive_fails[username] = 0
+            return 0
+
+    def _resolve_authorized_user(self, requested: Optional[str], peer_uid: int) -> Optional[str]:
+        if requested:
+            if not is_valid_username(requested):
+                return None
+            try:
+                pw = pwd.getpwnam(requested)
+            except KeyError:
+                return None
+            if peer_uid != 0 and peer_uid != pw.pw_uid:
+                return None
+            return requested
+
+        if peer_uid == 0:
+            return DEFAULT_USER if is_valid_username(DEFAULT_USER) else None
+
         try:
-            mtime = EMBEDDINGS_PATH.stat().st_mtime
-            if self.enrolled is None or mtime != self.enrolled_mtime:
-                self.enrolled = load_embeddings(EMBEDDINGS_PATH)
-                self.enrolled_mtime = mtime
-        except OSError:
+            name = pwd.getpwuid(peer_uid).pw_name
+        except KeyError:
             return None
-        self._sync_enrolled_marker()
-        return self.enrolled
+        return name if is_valid_username(name) else None
 
-    def _remaining_lockout(self) -> int:
-        rem = self.lockout_until - time.monotonic()
+    def _handle_verify(self, username: str, include_keyring: bool) -> str:
+        # Unenrolled or disabled users fail fast in <0.2ms without opening the IR camera
+        enrolled = self._reload_user_embeddings(username)
+        if enrolled is None or enrolled.shape[0] == 0:
+            return "FAIL not_enrolled\n"
+        if not is_user_enabled(username):
+            return "FAIL disabled\n"
+        rem = self._remaining_lockout(username)
         if rem > 0:
-            return int(rem) + 1
-        if self.lockout_until > 0:
-            self.lockout_until = 0.0
-            self.consecutive_fails = 0
-        return 0
+            return f"FAIL locked_out remaining={rem}s\n"
 
-    def handle_request(self, line: str, peer_uid: int) -> str:
-        cmd = line.strip().upper()
-        if cmd == "PING":
-            return "PONG\n"
-        if cmd == "STATUS":
-            enrolled = self._reload_embeddings_if_needed()
-            count = int(enrolled.shape[0]) if enrolled is not None else 0
-            rem = self._remaining_lockout()
-            return (
-                f"STATUS enabled={int(is_enabled())} enrolled={count} "
-                f"threshold={DEFAULT_THRESHOLD:.2f} fails={self.consecutive_fails}/{MAX_CONSECUTIVE_FAILS} "
-                f"lockout={rem}s\n"
-            )
-        if cmd == "RELOAD":
-            enrolled = self._reload_embeddings_if_needed()
-            count = int(enrolled.shape[0]) if enrolled is not None else 0
-            return f"OK enrolled={count}\n"
-        if cmd == "RESET_LOCKOUT":
-            if peer_uid != 0 and peer_uid != TARGET_UID:
-                return "FAIL unauthorized\n"
-            self.consecutive_fails = 0
-            self.lockout_until = 0.0
-            return "OK reset\n"
-        if cmd == "VERIFY":
-            if not is_enabled():
-                return "FAIL disabled\n"
-            rem = self._remaining_lockout()
+        with self.verify_lock:
+            rem = self._remaining_lockout(username)
             if rem > 0:
                 return f"FAIL locked_out remaining={rem}s\n"
-            enrolled = self._reload_embeddings_if_needed()
+            enrolled = self._reload_user_embeddings(username)
             if enrolled is None or enrolled.shape[0] == 0:
                 return "FAIL not_enrolled\n"
-            with self.verify_lock:
-                rem = self._remaining_lockout()
-                if rem > 0:
-                    return f"FAIL locked_out remaining={rem}s\n"
-                matched, score, elapsed_ms, reason = verify_live(
-                    self.engine,
-                    enrolled,
-                    threshold=DEFAULT_THRESHOLD,
-                    top3_threshold=DEFAULT_TOP3_THRESHOLD,
-                    required_matches=DEFAULT_REQUIRED_MATCHES,
-                    timeout_sec=1.8,
-                )
-                if matched:
-                    self.consecutive_fails = 0
-                    self.lockout_until = 0.0
-                    return f"OK score={score:.3f} ms={elapsed_ms}\n"
-                if reason == "overexposed_warmup":
-                    # Hardware auto-exposure was still settling from white-out; don't trigger brute-force lockout
-                    return f"FAIL {reason} fails={self.consecutive_fails}/{MAX_CONSECUTIVE_FAILS} score={score:.3f} ms={elapsed_ms}\n"
-                self.consecutive_fails += 1
-                if self.consecutive_fails >= MAX_CONSECUTIVE_FAILS:
-                    self.lockout_until = time.monotonic() + LOCKOUT_SECONDS
-                    return f"FAIL locked_out fails={self.consecutive_fails} score={score:.3f} ms={elapsed_ms}\n"
-                return f"FAIL {reason} fails={self.consecutive_fails}/{MAX_CONSECUTIVE_FAILS} score={score:.3f} ms={elapsed_ms}\n"
+
+            matched, score, elapsed_ms, reason = verify_live(
+                self.engine,
+                enrolled,
+                threshold=DEFAULT_THRESHOLD,
+                top3_threshold=DEFAULT_TOP3_THRESHOLD,
+                required_matches=DEFAULT_REQUIRED_MATCHES,
+                timeout_sec=1.8,
+            )
+            if matched:
+                with self.state_lock:
+                    self.consecutive_fails[username] = 0
+                    self.lockout_until[username] = 0.0
+                if include_keyring:
+                    secret = decrypt_keyring_secret(username)
+                    if secret:
+                        b64 = base64.b64encode(secret).decode("ascii")
+                        return f"OK_KEYRING {b64}\n"
+                return f"OK score={score:.3f} ms={elapsed_ms}\n"
+
+            with self.state_lock:
+                fails = self.consecutive_fails.get(username, 0)
+                if reason in NON_LOCKOUT_REASONS:
+                    return f"FAIL {reason} fails={fails}/{MAX_CONSECUTIVE_FAILS} score={score:.3f} ms={elapsed_ms}\n"
+
+                fails += 1
+                self.consecutive_fails[username] = fails
+                if fails >= MAX_CONSECUTIVE_FAILS:
+                    self.lockout_until[username] = time.monotonic() + LOCKOUT_SECONDS
+                    return f"FAIL locked_out fails={fails} score={score:.3f} ms={elapsed_ms}\n"
+                return f"FAIL {reason} fails={fails}/{MAX_CONSECUTIVE_FAILS} score={score:.3f} ms={elapsed_ms}\n"
+
+    def handle_request(self, line: str, peer_uid: int) -> str:
+        parts = line.strip().split()
+        if not parts:
+            return "FAIL empty_cmd\n"
+        cmd = parts[0].upper()
+        arg_user = parts[1] if len(parts) >= 2 else None
+
+        if cmd == "PING":
+            return "PONG\n"
+
+        if cmd == "STATUS":
+            user = self._resolve_authorized_user(arg_user, peer_uid)
+            if user is None:
+                return "FAIL unauthorized\n"
+            enrolled = self._reload_user_embeddings(user)
+            count = int(enrolled.shape[0]) if enrolled is not None else 0
+            rem = self._remaining_lockout(user)
+            fails = self.consecutive_fails.get(user, 0)
+            has_keyring = int(user_keyring_cred_path(user).is_file())
+            return (
+                f"STATUS user={user} enabled={int(is_user_enabled(user))} enrolled={count} "
+                f"keyring={has_keyring} threshold={DEFAULT_THRESHOLD:.2f} "
+                f"fails={fails}/{MAX_CONSECUTIVE_FAILS} lockout={rem}s\n"
+            )
+
+        if cmd == "RELOAD":
+            if arg_user:
+                user = self._resolve_authorized_user(arg_user, peer_uid)
+                if user is None:
+                    return "FAIL unauthorized\n"
+                enrolled = self._reload_user_embeddings(user)
+                count = int(enrolled.shape[0]) if enrolled is not None else 0
+                return f"OK user={user} enrolled={count}\n"
+            if peer_uid != 0:
+                user = self._resolve_authorized_user(None, peer_uid)
+                if user is None:
+                    return "FAIL unauthorized\n"
+                enrolled = self._reload_user_embeddings(user)
+                count = int(enrolled.shape[0]) if enrolled is not None else 0
+                return f"OK user={user} enrolled={count}\n"
+            total = self._reload_all_embeddings()
+            return f"OK enrolled={total}\n"
+
+        if cmd == "RESET_LOCKOUT":
+            user = self._resolve_authorized_user(arg_user, peer_uid)
+            if user is None:
+                return "FAIL unauthorized\n"
+            with self.state_lock:
+                self.consecutive_fails[user] = 0
+                self.lockout_until[user] = 0.0
+            return f"OK reset user={user}\n"
+
+        if cmd == "VERIFY":
+            user = self._resolve_authorized_user(arg_user, peer_uid)
+            if user is None:
+                return "FAIL unauthorized\n"
+            return self._handle_verify(user, include_keyring=False)
+
+        if cmd == "VERIFY_KEYRING":
+            # Only root (LightDM PAM session-child) may ever receive unsealed keyring secrets
+            if peer_uid != 0 or not arg_user:
+                return "FAIL unauthorized\n"
+            user = self._resolve_authorized_user(arg_user, peer_uid)
+            if user is None:
+                return "FAIL invalid_user\n"
+            return self._handle_verify(user, include_keyring=True)
+
         return "FAIL unknown_cmd\n"
+
+    def _handle_client(self, conn: socket.socket) -> None:
+        with conn:
+            try:
+                peer_uid = get_peer_uid(conn)
+                if peer_uid is None:
+                    conn.sendall(b"FAIL unauthorized\n")
+                    return
+
+                # Short read deadline prevents unprivileged slow-client DoS
+                conn.settimeout(1.0)
+                buf = bytearray()
+                while len(buf) < 256:
+                    chunk = conn.recv(256 - len(buf))
+                    if not chunk:
+                        break
+                    buf.extend(chunk)
+                    if b"\n" in chunk:
+                        break
+
+                if not buf:
+                    return
+
+                conn.settimeout(12.0)
+                line = buf.split(b"\n", 1)[0].decode("utf-8", errors="ignore")
+                resp = self.handle_request(line, peer_uid)
+                conn.sendall(resp.encode("utf-8"))
+            except OSError:
+                pass
+            except Exception as exc:
+                print(f"face-auth: unexpected client error: {exc}", flush=True)
+                try:
+                    conn.sendall(b"FAIL internal_error\n")
+                except OSError:
+                    pass
 
     def serve(self) -> None:
         SOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -194,19 +409,26 @@ class FaceAuthDaemon:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         os.umask(0o000)
         server.bind(str(SOCK_PATH))
-        # Allow TARGET_UID (i3lock/PAM) to connect; kernel SO_PEERCRED enforces UID authorization
+        # Kernel SO_PEERCRED enforces per-user & root authorization on every request
         os.chmod(SOCK_PATH, 0o666)
         os.umask(0o077)
-        server.listen(4)
+        server.listen(16)
         server.settimeout(1.0)
 
         def _stop(_sig: int, _frame: object) -> None:
             self.running = False
 
-        signal.signal(signal.SIGTERM, _stop)
-        signal.signal(signal.SIGINT, _stop)
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, _stop)
+            signal.signal(signal.SIGINT, _stop)
 
-        print(f"face-auth hardened daemon listening on {SOCK_PATH} (user={TARGET_USER}, uid={TARGET_UID})", flush=True)
+        enrolled = list_enrolled_users()
+        print(
+            f"face-auth hardened daemon listening on {SOCK_PATH} "
+            f"(default_user={DEFAULT_USER}, enrolled_users={enrolled})",
+            flush=True,
+        )
+        pool = ThreadPoolExecutor(max_workers=8)
         try:
             while self.running:
                 try:
@@ -215,22 +437,9 @@ class FaceAuthDaemon:
                     continue
                 except OSError:
                     break
-                with conn:
-                    conn.settimeout(8.0)
-                    peer_uid = get_peer_uid(conn)
-                    if peer_uid is None or peer_uid not in (0, TARGET_UID):
-                        try:
-                            conn.sendall(b"FAIL unauthorized\n")
-                        except OSError:
-                            pass
-                        continue
-                    try:
-                        data = conn.recv(256).decode("utf-8", errors="ignore")
-                        resp = self.handle_request(data, peer_uid)
-                        conn.sendall(resp.encode("utf-8"))
-                    except OSError:
-                        pass
+                pool.submit(self._handle_client, conn)
         finally:
+            pool.shutdown(wait=False, cancel_futures=True)
             server.close()
             if SOCK_PATH.exists():
                 try:

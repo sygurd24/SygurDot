@@ -1,24 +1,63 @@
 #!/usr/bin/env bash
 
-# Script para instalar y configurar Neovim
-set -e
+# Script para instalar y configurar Neovim (sin dependencia de FUSE en Debian netinstall)
+set -euo pipefail
 
-echo "--- Iniciando configuración ---"
+if [ "$EUID" -eq 0 ]; then
+    echo "Error: ejecuta este script con tu usuario normal (sin sudo)." >&2
+    exit 1
+fi
 
-# 1. Instalar dependencias
-sudo apt update
-sudo apt install -y git ripgrep fd-find build-essential default-jdk maven gradle curl nodejs npm
+if ! command -v sudo >/dev/null 2>&1; then
+    echo "Error: sudo no encontrado." >&2
+    exit 1
+fi
 
-# 2. Asegurar versión reciente de Neovim
-curl -LO https://github.com/neovim/neovim/releases/latest/download/nvim-linux-x86_64.appimage
-chmod u+x nvim-linux-x86_64.appimage
-sudo mv nvim-linux-x86_64.appimage /usr/local/bin/nvim
+echo "--- Iniciando configuración de Neovim ---"
+
+# 1. Instalar dependencias (incluye unzip para mason.nvim / clangd)
+sudo apt update || echo "Aviso: algún repositorio apt falló al actualizar; continuando con caché local..." >&2
+sudo apt install -y git ripgrep fd-find build-essential default-jdk maven gradle curl unzip nodejs npm
+
+# 2. Instalar versión reciente de Neovim desde tarball oficial (no requiere fuse3 y funciona multiusuario)
+ARCH=$(uname -m)
+case "$ARCH" in
+    x86_64)  NVIM_ARCH="x86_64" ;;
+    aarch64) NVIM_ARCH="arm64" ;;
+    *)
+        echo "Error: arquitectura no soportada para release oficial de Neovim: $ARCH" >&2
+        exit 1
+        ;;
+esac
+
+TMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+NVIM_TAR="nvim-linux-${NVIM_ARCH}.tar.gz"
+NVIM_URL="https://github.com/neovim/neovim/releases/latest/download/${NVIM_TAR}"
+echo "Descargando Neovim ($NVIM_TAR)..."
+curl -fsSL "$NVIM_URL" -o "$TMP_DIR/$NVIM_TAR"
+tar -xzf "$TMP_DIR/$NVIM_TAR" -C "$TMP_DIR"
+
+EXTRACTED_DIR="$TMP_DIR/nvim-linux-${NVIM_ARCH}"
+if [ ! -x "$EXTRACTED_DIR/bin/nvim" ]; then
+    echo "Error: el archivo descargado de Neovim no contiene bin/nvim." >&2
+    exit 1
+fi
+
+sudo rm -rf /opt/nvim.new
+sudo cp -a "$EXTRACTED_DIR" /opt/nvim.new
+sudo chown -R root:root /opt/nvim.new
+sudo chmod -R a+rX /opt/nvim.new
+sudo rm -rf /opt/nvim
+sudo mv /opt/nvim.new /opt/nvim
+sudo ln -snf /opt/nvim/bin/nvim /usr/local/bin/nvim
 
 # 3. Preparar directorios
-mkdir -p ~/.config/nvim/lua
+mkdir -p "$HOME/.config/nvim/lua"
 
 # 3.5 Crear módulo de persistencia de tema
-cat <<EOF > ~/.config/nvim/lua/theme_persist.lua
+cat <<'EOF' > "$HOME/.config/nvim/lua/theme_persist.lua"
 local M = {}
 local theme_file = vim.fn.stdpath("config") .. "/current_theme.txt"
 function M.save(theme)
@@ -41,7 +80,7 @@ return M
 EOF
 
 # 4. Generar init.lua
-cat <<EOF > ~/.config/nvim/init.lua
+cat <<'EOF' > "$HOME/.config/nvim/init.lua"
 vim.g.mapleader = " "
 vim.opt.number = true
 vim.opt.relativenumber = true

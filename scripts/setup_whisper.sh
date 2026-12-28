@@ -28,10 +28,23 @@ if [ "$HAS_NVIDIA" -eq 1 ]; then
     DEFAULT_MODEL="large-v3-turbo"
 fi
 
-# 1. Create / update isolated Python venv
+# 1. Ensure python3-venv exists before touching VENV_DIR (prevents partial self-bricking venv)
+if ! python3 -c "import ensurepip, venv" >/dev/null 2>&1; then
+    if command -v sudo >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+        log "Installing missing python3-venv dependency..."
+        sudo apt-get update -qq || warn "apt-get update had warnings; continuing with local cache."
+        sudo apt-get install -y python3-venv
+    else
+        echo "[ERROR] python3-venv is required. Install it with: sudo apt install python3-venv" >&2
+        exit 1
+    fi
+fi
+
+# Create / repair isolated Python venv (recreate cleanly if pip is missing from a partial prior run)
 mkdir -p "$(dirname "$VENV_DIR")"
-if [ ! -x "$VENV_DIR/bin/python" ]; then
+if [ ! -x "$VENV_DIR/bin/python" ] || [ ! -x "$VENV_DIR/bin/pip" ]; then
     log "Creating isolated Python virtual environment at $VENV_DIR..."
+    rm -rf "$VENV_DIR"
     python3 -m venv "$VENV_DIR"
 fi
 
@@ -69,14 +82,18 @@ EOF
 fi
 
 # 3. Pre-download default model into local HuggingFace cache (non-fatal if offline)
-MODEL_TO_FETCH=$(python3 -c '
-import json, pathlib
-p = pathlib.Path("'"$CONFIG_FILE"'")
+MODEL_TO_FETCH=$(python3 - "$CONFIG_FILE" "$DEFAULT_MODEL" <<'PYEOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+default = sys.argv[2]
 try:
-    print(json.loads(p.read_text()).get("model", "'"$DEFAULT_MODEL"'"))
+    data = json.loads(p.read_text(encoding="utf-8"))
+    model = data.get("model") if isinstance(data, dict) else None
+    print(model if isinstance(model, str) and model.strip() else default)
 except Exception:
-    print("'"$DEFAULT_MODEL"'")
-')
+    print(default)
+PYEOF
+)
 
 if [ -f "$WORKER_SCRIPT" ] && getent hosts huggingface.co >/dev/null 2>&1; then
     log "Pre-downloading Whisper model '$MODEL_TO_FETCH' (so first dictation is instant)..."

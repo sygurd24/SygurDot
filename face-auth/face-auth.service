@@ -1,6 +1,7 @@
 [Unit]
 Description=Hardened Local IR Face Authentication Daemon (InsightFace ONNX)
 After=local-fs.target systemd-udevd.service
+Before=display-manager.service
 
 [Service]
 Type=simple
@@ -10,6 +11,7 @@ Environment=FACE_AUTH_USER=__TARGET_USER__
 Environment=FACE_AUTH_SOCK=/run/face-auth/face-auth.sock
 RuntimeDirectory=face-auth
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=restart
 StateDirectory=face-auth
 StateDirectoryMode=0700
 ExecStart=/opt/face-auth/venv/bin/python /opt/face-auth/face_daemon.py
@@ -25,6 +27,9 @@ ProtectHome=read-only
 ReadWritePaths=/run/face-auth /var/lib/face-auth
 DevicePolicy=closed
 DeviceAllow=char-video4linux rw
+DeviceAllow=char-tpm rw
+DeviceAllow=/dev/tpmrm0 rw
+DeviceAllow=/dev/tpm0 rw
 
 [Install]
 WantedBy=multi-user.target

@@ -63,14 +63,21 @@ else
     export LC_TIME="en_US.UTF-8"
 fi
 
-# Check if local IR facial unlock is active, enrolled, & installed in PAM
+# Check if local IR facial unlock is active, enrolled for current user, & installed in PAM
 FACE_AUTH_ACTIVE=0
 FACE_AUTH_ENABLED_FILE="$HOME/.config/dotfiles/face_auth_enabled"
+CURRENT_USER="${USER:-$(id -un)}"
+FACE_USER_ENROLLED=0
+if compgen -G "/run/face-auth/enrolled.*" >/dev/null 2>&1; then
+    [ -f "/run/face-auth/enrolled.$CURRENT_USER" ] && FACE_USER_ENROLLED=1
+elif [ -f "/run/face-auth/enrolled" ]; then
+    FACE_USER_ENROLLED=1
+fi
 if [ -S "/run/face-auth/face-auth.sock" ] && \
-   [ -f "/run/face-auth/enrolled" ] && \
+   [ "$FACE_USER_ENROLLED" -eq 1 ] && \
    [ -f /etc/pam.d/i3lock ] && \
    grep -q "pam_face_auth.so" /etc/pam.d/i3lock 2>/dev/null; then
-    if [ ! -f "$FACE_AUTH_ENABLED_FILE" ] || [ "$(tr -d '[:space:]' < "$FACE_AUTH_ENABLED_FILE")" != "off" ]; then
+    if [ ! -f "$FACE_AUTH_ENABLED_FILE" ] || [ "$(tr -d '[:space:]' < "$FACE_AUTH_ENABLED_FILE" | tr '[:upper:]' '[:lower:]')" != "off" ]; then
         FACE_AUTH_ACTIVE=1
         if [ "$LANGUAGE" == "es" ]; then
             VERIF_TEXT="Escaneando..."
@@ -243,7 +250,10 @@ if "$I3LOCK_BIN" --version 2>&1 | grep -qE "color|Raymond Li|Cassandra Fox"; the
     )
 else
     # Fallback: standard i3lock
-    I3LOCK_ARGS+=(-e -c "${BG}")
+    if [ "$FACE_AUTH_ACTIVE" -eq 0 ]; then
+        I3LOCK_ARGS+=(-e)
+    fi
+    I3LOCK_ARGS+=(-c "${BG}")
     if [ -n "$img" ] && [ -s "$img" ]; then
         I3LOCK_ARGS+=(-i "$img")
     fi

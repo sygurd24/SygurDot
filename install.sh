@@ -208,7 +208,75 @@ setup_battery_threshold() {
 
 
 # 1. Install dependencies
-PACKAGES="bspwm sxhkd polybar picom rofi kitty zsh thunar thunar-volman udisks2 gvfs gvfs-backends exfatprogs ntfs-3g usbutils gtk2-engines-murrine gtk2-engines-pixbuf lsd bat xinput xss-lock feh scrot maim slop imagemagick libinput-tools libnotify-bin dunst arc-theme papirus-icon-theme firefox xclip xdotool python3 python3-dbus python3-gi python3-gi-cairo python3-psutil python3-pip python3-venv python3-setuptools gir1.2-glib-2.0 gir1.2-gtk-3.0 desktop-file-utils libxkbcommon0 libxkbcommon-x11-0 cava pavucontrol btop flameshot expect network-manager nm-connection-editor bc playerctl brightnessctl bluez blueman pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils ffmpeg psmisc lsof upower git wget curl fontconfig yad xorg xinit x11-utils x11-xserver-utils dbus-x11 linux-headers-amd64 build-essential libegl1-mesa-dev libgl1-mesa-dev"
+PACKAGES="bspwm sxhkd polybar picom rofi kitty zsh thunar thunar-volman udisks2 gvfs gvfs-backends exfatprogs ntfs-3g usbutils gtk2-engines-murrine gtk2-engines-pixbuf lsd bat xinput xss-lock feh scrot maim slop imagemagick libinput-tools libnotify-bin dunst arc-theme papirus-icon-theme firefox xclip xdotool python3 python3-dbus python3-gi python3-gi-cairo python3-psutil python3-pip python3-venv python3-setuptools gir1.2-glib-2.0 gir1.2-gtk-3.0 desktop-file-utils libxkbcommon0 libxkbcommon-x11-0 cava pavucontrol btop flameshot expect network-manager nm-connection-editor bc playerctl brightnessctl bluez blueman pipewire pipewire-pulse pipewire-alsa wireplumber libspa-0.2-bluetooth pulseaudio-utils ffmpeg psmisc lsof upower git wget curl fontconfig yad xorg xinit x11-utils x11-xserver-utils dbus-x11 dbus-user-session gnome-keyring libpam-gnome-keyring ukui-polkit pciutils locales linux-headers-amd64 build-essential libegl1-mesa-dev libgl1-mesa-dev"
+
+ensure_grub_params() {
+    if [ ! -f /etc/default/grub ]; then
+        return 0
+    fi
+    local changed=0
+    local param
+    for param in "$@"; do
+        if ! grep -Eq "^GRUB_CMDLINE_LINUX_DEFAULT=\"([^\"]*[[:space:]])?${param}([[:space:]][^\"]*)?\"$" /etc/default/grub; then
+            if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT="' /etc/default/grub; then
+                log "Injecting $param into GRUB..."
+                sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=\"|GRUB_CMDLINE_LINUX_DEFAULT=\"${param} |" /etc/default/grub
+            else
+                log "Creating GRUB_CMDLINE_LINUX_DEFAULT with $param..."
+                echo "GRUB_CMDLINE_LINUX_DEFAULT=\"${param}\"" | sudo tee -a /etc/default/grub >/dev/null
+            fi
+            changed=1
+        fi
+    done
+    if [ "$changed" -eq 1 ] && command -v update-grub >/dev/null 2>&1; then
+        sudo update-grub || warn "Failed to update grub."
+    fi
+}
+
+ensure_debian_components() {
+    # Support both Debian 13 deb822 (/etc/apt/sources.list.d/debian.sources) and legacy /etc/apt/sources.list
+    sudo python3 - <<'PYEOF'
+import re
+from pathlib import Path
+
+REQUIRED = ("main", "contrib", "non-free", "non-free-firmware")
+
+deb822 = Path("/etc/apt/sources.list.d/debian.sources")
+if deb822.is_file():
+    lines = deb822.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    changed = False
+    out = []
+    for line in lines:
+        m = re.match(r"^(\s*Components:\s*)(.*?)(\r?\n?)$", line)
+        if m:
+            comps = m.group(2).split()
+            merged = list(dict.fromkeys([*comps, *REQUIRED]))
+            if merged != comps:
+                line = f"{m.group(1)}{' '.join(merged)}{m.group(3)}"
+                changed = True
+        out.append(line)
+    if changed:
+        deb822.write_text("".join(out), encoding="utf-8")
+
+legacy = Path("/etc/apt/sources.list")
+if legacy.is_file():
+    lines = legacy.read_text(encoding="utf-8", errors="ignore").splitlines(keepends=True)
+    changed = False
+    out = []
+    for line in lines:
+        m = re.match(r"^(\s*deb(?:-src)?\s+(?:\[[^\]]+\]\s+)?\S+\s+\S+\s+)(.*?)(\r?\n?)$", line)
+        if m:
+            comps = m.group(2).split()
+            if "main" in comps:
+                merged = list(dict.fromkeys([*comps, *REQUIRED]))
+                if merged != comps:
+                    line = f"{m.group(1)}{' '.join(merged)}{m.group(3)}"
+                    changed = True
+        out.append(line)
+    if changed:
+        legacy.write_text("".join(out), encoding="utf-8")
+PYEOF
+}
 
 setup_graphics() {
     log "Configuring Graphics (Hybrid or Integrated)..."
@@ -231,7 +299,11 @@ setup_graphics() {
         fi
     fi
 
-    local gpu_pkgs="xinit xserver-xorg firmware-linux firmware-misc-nonfree dkms build-essential linux-headers-$(uname -r)"
+    local kheaders="linux-headers-amd64"
+    if apt-cache show "linux-headers-$(uname -r)" >/dev/null 2>&1; then
+        kheaders="$kheaders linux-headers-$(uname -r)"
+    fi
+    local gpu_pkgs="xinit xserver-xorg firmware-linux firmware-misc-nonfree dkms build-essential $kheaders"
     if [ "$has_nvidia" -eq 1 ]; then
         if [ "$is_rtx5000" -eq 1 ]; then
             log "NVIDIA RTX 5000 Series (Blackwell) GPU detected!"
@@ -242,38 +314,52 @@ setup_graphics() {
             
             log "Enabling 32-bit architecture for Steam compatibility..."
             sudo dpkg --add-architecture i386
-            sudo apt-get update
+            sudo apt-get update || warn "apt-get update reported errors on some repository; continuing..."
             
             log "Installing build dependencies for official NVIDIA driver..."
-            install_packages build-essential pkg-config libglvnd-dev dkms linux-headers-$(uname -r) pkg-config:i386 libc6:i386
+            install_packages build-essential pkg-config libglvnd-dev dkms $kheaders pkg-config:i386 libc6:i386
 
             DRIVER_VER="595.58.03"
-            log "Downloading NVIDIA Official Driver v${DRIVER_VER} (Blackwell support)..."
-            # Retry loop for wget to ensure download completes
-            local retry=0
-            while [ $retry -lt 3 ]; do
-                if wget -c -O /tmp/nvidia.run "https://us.download.nvidia.com/XFree86/Linux-x86_64/${DRIVER_VER}/NVIDIA-Linux-x86_64-${DRIVER_VER}.run"; then
-                    break
-                fi
-                retry=$((retry + 1))
-                log "Download failed. Retrying ($retry/3)..."
-                sleep 5
-            done
-            chmod +x /tmp/nvidia.run
+            local cur_nv_ver=""
+            if [ -r /sys/module/nvidia/version ]; then
+                cur_nv_ver=$(cat /sys/module/nvidia/version 2>/dev/null || true)
+            elif command -v nvidia-smi >/dev/null 2>&1; then
+                cur_nv_ver=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1 || true)
+            fi
 
-            log "Executing NVIDIA Official Installer (Open Kernel Modules + 32-bit Compat)..."
-            # Compile with open modules; vital for GSP firmware on Blackwell
-            sudo /tmp/nvidia.run --silent --dkms --no-nouveau-check --accept-license --kernel-module-type=open --no-questions || warn "NVIDIA Installer might have failed or needs TTY. Run 'sudo /tmp/nvidia.run' manually if GPU fails."
+            if [ -n "$cur_nv_ver" ] && dpkg --compare-versions "$cur_nv_ver" ge "$DRIVER_VER" 2>/dev/null; then
+                log "NVIDIA Official Driver v${cur_nv_ver} already installed (>= ${DRIVER_VER}). Skipping download/reinstall."
+            else
+                log "Downloading NVIDIA Official Driver v${DRIVER_VER} (Blackwell support)..."
+                local nv_tmp
+                nv_tmp=$(mktemp /tmp/nvidia-installer.XXXXXX.run)
+                local retry=0
+                local dl_ok=0
+                while [ $retry -lt 3 ]; do
+                    if wget -c -O "$nv_tmp" "https://us.download.nvidia.com/XFree86/Linux-x86_64/${DRIVER_VER}/NVIDIA-Linux-x86_64-${DRIVER_VER}.run" && [ -s "$nv_tmp" ]; then
+                        dl_ok=1
+                        break
+                    fi
+                    retry=$((retry + 1))
+                    log "Download failed. Retrying ($retry/3)..."
+                    sleep 5
+                done
+
+                if [ "$dl_ok" -eq 1 ]; then
+                    chmod +x "$nv_tmp"
+                    log "Executing NVIDIA Official Installer (Open Kernel Modules + 32-bit Compat)..."
+                    # Compile with open modules; vital for GSP firmware on Blackwell
+                    sudo "$nv_tmp" --silent --dkms --no-nouveau-check --accept-license --kernel-module-type=open --no-questions || warn "NVIDIA Installer might have failed or needs TTY. Retry manually if GPU fails."
+                else
+                    warn "Failed to download NVIDIA Official Driver v${DRIVER_VER}. Skipping installer run."
+                fi
+                rm -f "$nv_tmp"
+            fi
             
             # CRITICAL FIX: Do NOT install firmware-nvidia-gsp via apt here, as it conflicts with the version provided by the Nvidia Runfile.
             if [ "$vendor" = "amd" ]; then
                 log "AMD + Blackwell topology detected. Injecting amd_iommu=off to gracefully initialize GSP firmware..."
-                if [ -f /etc/default/grub ]; then
-                    if ! grep -q "amd_iommu=off" /etc/default/grub; then
-                        sudo sed -i 's/GRUB_CMDLINE_LINUX_DEFAULT="/GRUB_CMDLINE_LINUX_DEFAULT="amd_iommu=off /' /etc/default/grub
-                        sudo update-grub || warn "Failed to update grub."
-                    fi
-                fi
+                ensure_grub_params "amd_iommu=off"
             fi
         else
             # Universal fallback for older NVIDIA cards (e.g. GTX 10xx, MX350, RTX 30xx)
@@ -358,13 +444,8 @@ setup_graphics() {
                 params="$params amdgpu.sg_display=0 amdgpu.dcdebugmask=0x10"
             fi
 
-            for param in $params; do
-                if ! grep -q "$param" /etc/default/grub; then
-                    log "Inyectando $param en GRUB..."
-                    sudo sed -i "s/GRUB_CMDLINE_LINUX_DEFAULT=\"/GRUB_CMDLINE_LINUX_DEFAULT=\"$param /" /etc/default/grub
-                fi
-            done
-            sudo update-grub || warn "Failed to update grub."
+            # shellcheck disable=SC2086
+            ensure_grub_params $params
         fi
 
         log "Generating dynamic Xorg configuration for Hybrid topology..."
@@ -407,6 +488,7 @@ setup_graphics() {
             local busid_igpu=$(calc_busid "$pci_igpu")
             local busid_nvidia=$(calc_busid "$pci_nvidia")
             local igpu_driver="modesetting"
+            local igpu_kdriver="i915|xe"
             local igpu_id=""
             
             if [ -n "$pci_igpu" ]; then
@@ -415,8 +497,10 @@ setup_graphics() {
                 
             if [ "$vendor" = "amd" ]; then
                 igpu_driver="amdgpu"
+                igpu_kdriver="amdgpu"
             elif [ "$vendor" = "intel" ]; then
                 igpu_driver="modesetting"
+                igpu_kdriver="i915|xe"
             fi
 
             if echo "$igpu_id" | grep -iq '9a49\|9a40\|9a78\|9ac0\|9ac9\|9ad9'; then
@@ -466,7 +550,7 @@ EndSection
 
 Section "OutputClass"
     Identifier "${igpu_driver}"
-    MatchDriver "${igpu_driver}"
+    MatchDriver "${igpu_kdriver}"
     Driver "${igpu_driver}"
     Option "PrimaryGPU" "yes"
 EndSection
@@ -489,30 +573,47 @@ EOF
 
 log "Detected Debian/Ubuntu system. Configuring repositories..."
 if command -v apt &> /dev/null; then
-    # Ensure contrib and non-free are enabled for firmware and drivers
-    sudo sed -i 's/main/main contrib non-free non-free-firmware/g' /etc/apt/sources.list
-    
-    # 1.0 Setup Mozilla Repository for Firefox Stable
-    if [ ! -f /etc/apt/sources.list.d/mozilla.list ]; then
+    # Ensure contrib, non-free, and non-free-firmware are enabled (deb822 and legacy sources.list)
+    ensure_debian_components
+    sudo apt update || warn "Initial apt update reported errors on some repository; continuing..."
+
+    # Ensure minimal bootstrap utilities exist on bare Debian NETINSTALL before Mozilla/locales/GPU setup
+    BOOTSTRAP_PKGS=()
+    command -v wget >/dev/null 2>&1 || BOOTSTRAP_PKGS+=(wget)
+    command -v lspci >/dev/null 2>&1 || BOOTSTRAP_PKGS+=(pciutils)
+    command -v locale-gen >/dev/null 2>&1 || BOOTSTRAP_PKGS+=(locales)
+    [ -f /etc/ssl/certs/ca-certificates.crt ] || BOOTSTRAP_PKGS+=(ca-certificates)
+    if [ "${#BOOTSTRAP_PKGS[@]}" -gt 0 ]; then
+        install_packages "${BOOTSTRAP_PKGS[@]}" || warn "Bootstrap package install had warnings."
+    fi
+
+    # 1.0 Setup Mozilla Repository for Firefox Stable (atomic key validation avoids 0-byte lock-in)
+    if [ ! -f /etc/apt/sources.list.d/mozilla.list ] || [ ! -s /etc/apt/keyrings/packages.mozilla.org.gpg ]; then
         log "Setting up Mozilla repository for Firefox Stable..."
-        sudo mkdir -p /etc/apt/keyrings
-        wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O- | sudo tee /etc/apt/keyrings/packages.mozilla.org.gpg > /dev/null
-        echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg] https://packages.mozilla.org/apt mozilla main" | sudo tee /etc/apt/sources.list.d/mozilla.list > /dev/null
-        echo '
+        local_moz_key=$(mktemp /tmp/mozilla-key.XXXXXX.gpg)
+        if command -v wget >/dev/null 2>&1 && wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O "$local_moz_key" && [ -s "$local_moz_key" ]; then
+            sudo install -d -o root -g root -m 755 /etc/apt/keyrings
+            sudo install -o root -g root -m 644 "$local_moz_key" /etc/apt/keyrings/packages.mozilla.org.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.gpg] https://packages.mozilla.org/apt mozilla main" | sudo tee /etc/apt/sources.list.d/mozilla.list > /dev/null
+            echo '
 Package: *
 Pin: origin packages.mozilla.org
 Pin-Priority: 1000
 ' | sudo tee /etc/apt/preferences.d/mozilla > /dev/null
+            sudo apt update || warn "apt update reported errors on some repository; continuing..."
+        else
+            warn "Could not download Mozilla signing key; skipping Mozilla apt repo setup."
+        fi
+        rm -f "$local_moz_key"
     fi
 
-    sudo apt update
     setup_locales
     setup_graphics
     install_packages $PACKAGES
 
     # Try to install fastfetch if available, otherwise warn
     if apt-cache search fastfetch | grep -q fastfetch; then
-        sudo apt install -y fastfetch
+        sudo apt install -y fastfetch || warn "Failed to install fastfetch."
     else
         warn "Fastfetch not found in default repos. You might need to install it manually from GitHub releases."
     fi
@@ -529,11 +630,11 @@ if ! i3lock --version 2>&1 | grep -qE "i3lock-color|Raymond Li|Cassandra Fox"; t
     # Prefer distro package if available (unless IR patch is needed from source)
     if apt-cache search i3lock-color | grep -q "^i3lock-color" && [ ! -f "$DOTFILES_DIR/face-auth/i3lock-allow-empty-retry.patch" ]; then
         log "Installing i3lock-color from apt..."
-        sudo apt install -y i3lock-color
+        sudo apt install -y i3lock-color || warn "Failed to install i3lock-color from apt."
     else
         log "Installing i3lock-color from source..."
         I3LOCK_BUILD_DEPS="autoconf automake gcc make pkg-config libpam0g-dev libcairo2-dev libfontconfig1-dev libxcb-composite0-dev libev-dev libx11-xcb-dev libxcb-xkb-dev libxcb-xinerama0-dev libxcb-randr0-dev libxcb-image0-dev libxcb-util-dev libxcb-xrm-dev libxkbcommon-dev libxkbcommon-x11-dev libjpeg-dev libgif-dev"
-        sudo apt install -y $I3LOCK_BUILD_DEPS
+        install_packages $I3LOCK_BUILD_DEPS || warn "Some i3lock-color build dependencies failed to install."
         I3LOCK_TMP=$(mktemp -d)
 
         if getent hosts github.com > /dev/null 2>&1; then
@@ -544,7 +645,16 @@ if ! i3lock --version 2>&1 | grep -qE "i3lock-color|Raymond Li|Cassandra Fox"; t
                         sed -i 's/skip_repeated_empty_password = true;/skip_repeated_empty_password = ignore_empty_password;/' "$I3LOCK_TMP/i3lock.c"
                 fi
                 if (cd "$I3LOCK_TMP" && ./build.sh); then
-                    sudo install -m 755 "$I3LOCK_TMP/build/i3lock" /usr/local/bin/i3lock
+                    sudo install -o root -g root -m 755 "$I3LOCK_TMP/build/i3lock" /usr/local/bin/i3lock
+                    # Ensure /etc/pam.d/i3lock exists even on machines without an IR camera
+                    if [ ! -f /etc/pam.d/i3lock ]; then
+                        if [ -f "$I3LOCK_TMP/pam/i3lock" ]; then
+                            sudo install -o root -g root -m 644 "$I3LOCK_TMP/pam/i3lock" /etc/pam.d/i3lock
+                        else
+                            printf '#%%PAM-1.0\n@include login\n' | sudo tee /etc/pam.d/i3lock >/dev/null
+                            sudo chmod 644 /etc/pam.d/i3lock
+                        fi
+                    fi
                     log "i3lock-color installed to /usr/local/bin/i3lock"
                 else
                     warn "i3lock-color build failed. You can retry later when the network is stable."
@@ -558,6 +668,12 @@ if ! i3lock --version 2>&1 | grep -qE "i3lock-color|Raymond Li|Cassandra Fox"; t
 
         rm -rf "$I3LOCK_TMP"
         cd "$DOTFILES_DIR"
+    fi
+
+    # Fallback to stock Debian i3lock if source build failed and no i3lock binary exists
+    if ! command -v i3lock >/dev/null 2>&1; then
+        warn "i3lock-color unavailable; installing fallback Debian i3lock..."
+        install_packages i3lock || warn "Fallback i3lock install failed."
     fi
 else
     log "i3lock-color already installed."
@@ -627,17 +743,16 @@ create_link() {
             log "$dest is already correctly linked."
             return
         fi
-    fi 
+    fi
 
-    if [ -e "$dest" ]; then
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
         log "Backing up existing $dest to $BACKUP_DIR"
         mkdir -p "$BACKUP_DIR"
-        # Only move if destination exists and isn't the link we want
         mv "$dest" "$BACKUP_DIR/"
     fi
-    
+
     mkdir -p "$(dirname "$dest")"
-    ln -sf "$src" "$dest"
+    ln -snf "$src" "$dest"
     log "Linked $src -> $dest"
 }
 
@@ -688,20 +803,18 @@ if [ -f "$HOME/.config/cava/config.default" ] && [ ! -f "$HOME/.config/cava/conf
     cp "$HOME/.config/cava/config.default" "$HOME/.config/cava/config"
 fi
 
-# Install Binaries
+# Install Binaries (preserves any existing user binaries in BACKUP_DIR via create_link)
 if [ -d "$DOTFILES_DIR/bin" ]; then
     log "Installing Binaries..."
-    rm -rf "$HOME/.local/bin" 2>/dev/null || true
-    mkdir -p "$HOME/.local"
-    ln -snf "$DOTFILES_DIR/bin" "$HOME/.local/bin"
+    create_link "$DOTFILES_DIR/bin" "$HOME/.local/bin"
 fi
 
-# Ensure Executable Permissions for all scripts (Polybar, bspwm, bin, etc.)
+# Ensure Executable Permissions for all scripts (Polybar, bspwm, bin, scripts, install.d, face-auth)
 log "Ensuring executable permissions and Linux encodings for all scripts..."
 # 1. Strip Windows UTF-8 BOM which completely breaks the Linux shebang `#!/`
-find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "*.conf" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec perl -pi -e 's/^\xef\xbb\xbf//' {} + 2>/dev/null || true
+find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" "$DOTFILES_DIR/scripts" "$DOTFILES_DIR/install.d" "$DOTFILES_DIR/face-auth" -type f \( -name "*.sh" -o -name "*.py" -o -name "*.conf" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec perl -pi -e 's/^\xef\xbb\xbf//' {} + 2>/dev/null || true
 # 2. Strip Windows CRLF line endings which break shebang execution paths
-find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" -type f \( -name "*.sh" -o -name "*.py" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec sed -i 's/\r$//' {} + 2>/dev/null || true
+find "$DOTFILES_DIR/config" "$DOTFILES_DIR/bin" "$DOTFILES_DIR/scripts" "$DOTFILES_DIR/install.d" "$DOTFILES_DIR/face-auth" -type f \( -name "*.sh" -o -name "*.py" -o -name "bspwmrc" -o -name "sxhkdrc" -o -name "mouse-speed" -o -name "monitor-manager" \) -exec sed -i 's/\r$//' {} + 2>/dev/null || true
 # 3. Give execution rights
 find "$DOTFILES_DIR/config" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
 find "$DOTFILES_DIR/config" -type f -name "*.py" -exec chmod +x {} + 2>/dev/null || true
@@ -709,10 +822,14 @@ find "$DOTFILES_DIR/bin" -type f -exec chmod +x {} + 2>/dev/null || true
 chmod +x "$DOTFILES_DIR/config/bspwm/bspwmrc" 2>/dev/null || true
 chmod +x "$DOTFILES_DIR/config/sxhkd/sxhkdrc" 2>/dev/null || true
 if [ -d "$DOTFILES_DIR/face-auth" ]; then
-    find "$DOTFILES_DIR/face-auth" -type f \( -name "*.sh" -o -name "*.py" \) -exec chmod +x {} + 2>/dev/null || true
+    find "$DOTFILES_DIR/face-auth" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
+    chmod +x "$DOTFILES_DIR/face-auth/face_daemon.py" "$DOTFILES_DIR/face-auth/face-auth-cli.py" 2>/dev/null || true
 fi
 if [ -d "$DOTFILES_DIR/scripts" ]; then
     find "$DOTFILES_DIR/scripts" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
+fi
+if [ -d "$DOTFILES_DIR/install.d" ]; then
+    find "$DOTFILES_DIR/install.d" -type f -name "*.sh" -exec chmod +x {} + 2>/dev/null || true
 fi
 
 # Enable Bluetooth Service
@@ -786,12 +903,10 @@ if command -v update-desktop-database &> /dev/null; then
     update-desktop-database "$HOME/.local/share/applications/" 2>/dev/null || true
 fi
 
-# 1.1 Install Fonts (Moved down to ensure it happens after symlink creation)
+# 1.1 Install Fonts (preserves existing user fonts via create_link)
 if [ -d "$DOTFILES_DIR/fonts" ]; then
     log "Installing Fonts..."
-    rm -rf "$HOME/.local/share/fonts" 2>/dev/null || true
-    mkdir -p "$HOME/.local/share"
-    ln -snf "$DOTFILES_DIR/fonts" "$HOME/.local/share/fonts"
+    create_link "$DOTFILES_DIR/fonts" "$HOME/.local/share/fonts"
     if command -v fc-cache &> /dev/null; then
         log "Updating font cache..."
         fc-cache -fv || warn "fc-cache failed."
@@ -882,16 +997,22 @@ if [ ! -f "$HOME/.config/dotfiles/keyboard" ]; then
     QUERY=$(setxkbmap -query 2>/dev/null || true)
     L=$(echo "$QUERY" | awk '/^layout:/{print $2}')
     V=$(echo "$QUERY" | awk '/^variant:/{print $2}')
-    
+
+    # On TTY1 NETINSTALL, preserve the keyboard layout configured during Debian installation
+    if [ -z "$L" ] && [ -f /etc/default/keyboard ]; then
+        L=$(awk -F= '/^XKBLAYOUT=/{gsub(/["'"'"' ]/, "", $2); print $2}' /etc/default/keyboard | cut -d, -f1)
+        V=$(awk -F= '/^XKBVARIANT=/{gsub(/["'"'"' ]/, "", $2); print $2}' /etc/default/keyboard | cut -d, -f1)
+    fi
+
+    if [ -z "$L" ]; then
+        L="us"
+        V=""
+    fi
+
     if [ -n "$V" ]; then
         CURR_LAYOUT="$L($V)"
     else
         CURR_LAYOUT="$L"
-    fi
-    
-    if [ -z "$L" ]; then
-        L="us"
-        CURR_LAYOUT="us"
     fi
     
     log "Initializing default keyboard layout ($CURR_LAYOUT)..."

@@ -1398,14 +1398,23 @@ def set_lockscreen_mode(mode):
     })
     subprocess.Popen(["notify-send", title, msg, "-i", "system-lock-screen"])
 
+def is_face_auth_user_enrolled():
+    import getpass, glob
+    user = os.environ.get("USER") or getpass.getuser()
+    per_user_markers = glob.glob("/run/face-auth/enrolled.*")
+    if per_user_markers:
+        return os.path.exists(f"/run/face-auth/enrolled.{user}")
+    return os.path.exists("/run/face-auth/enrolled")
+
 def get_face_auth_enabled():
     flag_file = os.path.expanduser("~/.config/dotfiles/face_auth_enabled")
     if os.path.exists(flag_file):
         try:
-            return open(flag_file).read().strip().lower() != "off"
+            with open(flag_file, "r", encoding="utf-8", errors="ignore") as f:
+                return f.read().strip().lower() != "off"
         except OSError:
             pass
-    return os.path.exists("/run/face-auth/face-auth.sock")
+    return True
 
 def set_face_auth_enabled(enabled):
     flag_file = os.path.expanduser("~/.config/dotfiles/face_auth_enabled")
@@ -1441,7 +1450,10 @@ def set_face_auth_enabled(enabled):
 def lockscreen_menu():
     while True:
         current_mode = get_current_lockscreen_mode()
-        has_face_auth = os.path.exists("/run/face-auth/face-auth.sock") or os.path.exists("/etc/systemd/system/face-auth.service")
+        has_face_auth = (
+            (os.path.exists("/run/face-auth/face-auth.sock") or os.path.exists("/etc/systemd/system/face-auth.service"))
+            and is_face_auth_user_enrolled()
+        )
         face_enabled = get_face_auth_enabled() if has_face_auth else False
 
         wp_lbl = L({

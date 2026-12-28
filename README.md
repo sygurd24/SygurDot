@@ -145,6 +145,7 @@ Si notas que los módulos de la batería o del Wi-Fi no aparecen en tu panel, se
 - **Rastreador de Escritorio de Origen (`window_origin_tracker.py` + `external_rules.sh`)**: Mantiene automáticamente las aplicaciones —incluyendo lanzadores/actualizadores en dos fases como Discord, Steam, Lunar Client, Electron o Flatpak— en el escritorio donde las abriste aunque cambies a otro mientras cargan o actualizan, sin robarte el foco ni interferir con ventanas posteriores ni reglas estáticas.
 - **Gestor Multimonitor / HDMI (`monitor-manager`)**: Detecta y activa automáticamente pantallas externas por HDMI/DisplayPort al iniciar sesión y en caliente mediante eventos X11 RandR (incluyendo enlace automático Reverse PRIME y protección anti-recorte en laptops híbridas AMD/Intel + NVIDIA), Polybar espejada/compacta activable o desactivable en el monitor externo, escritorio dedicado renombrable (`Desktop`, `Desktop 1`, `Desktop 2`...), alternancia rápida con `Ctrl + Shift + Tab` y menú en `Super + Alt + Space` → **Pantallas / HDMI**.
 - **Control de Velocidad del Mouse (`Mouse Speed`)**: Interfaz gráfica (GTK3) y CLI (`mouse-speed`) para listar mouses/touchpads conectados, ajustar aceleración (`Plana`/`Adaptativa`), velocidad (`libinput`), multiplicador extra, probar sensibilidad en vivo y reaplicar perfiles automáticamente al iniciar sesión o reconectar el USB (disponible desde Rofi y `Super + Alt + Space`).
+- **Desbloqueo Facial IR Local (`face-auth`)**: Si el equipo cuenta con cámara infrarroja, `install.sh` configura desbloqueo facial local por PAM (modelos ONNX offline en RAM, anti-spoofing y perfiles aislados por usuario) compatible con `i3lock` y `LightDM` (escaneo automático al inicio y desbloqueo de `login.keyring` sellado por TPM 2.0 mediante `sudo face-auth keyring-sync`).
 - **Guardia de Privacidad Bluetooth**: Pausa automáticamente todo el audio cuando un dispositivo Bluetooth se desconecta.
 - **Entrada Dinámica de Cava**: Sincroniza la entrada de Cava con la salida de audio predeterminada.
 - **Sincronización Forzada de Tiempo**: Sincroniza la hora del sistema al inicio.
@@ -154,7 +155,7 @@ Si notas que los módulos de la batería o del Wi-Fi no aparecen en tu panel, se
 ## Scripts de Utilidad
 Estas herramientas se encuentran en el directorio `scripts/` y se pueden ejecutar manualmente:
 - `scripts/setup_hibernate.sh`: Configurar opciones de swap e hibernación.
-- `scripts/setup_lightdm.sh`: Configurar el tema y diseño de la pantalla de inicio de sesión.
+- `scripts/setup_lightdm.sh`: Configurar el tema y diseño de la pantalla de inicio de sesión (integra automáticamente `face-auth` en LightDM si está instalado).
 - `scripts/setup_whatsapp.sh`: Instala Google Chrome y añade WhatsApp Web a Rofi.
 - `scripts/setup_wacli.sh`: Instala wacli, vincula WhatsApp por QR y sincroniza los chats.
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sourced by Debian /etc/X11/Xsession (LightDM) — loads shared X11 environment from .xprofile
+if [ -f "$HOME/.xprofile" ]; then
+    . "$HOME/.xprofile"
+fi

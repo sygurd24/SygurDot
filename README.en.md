@@ -145,6 +145,7 @@ If you notice that your battery or network modules are not showing up properly o
 - **Window Origin Tracker (`window_origin_tracker.py` + `external_rules.sh`)**: Automatically keeps applications —including multi-stage splash/updater launchers like Discord, Steam, Lunar Client, Electron, and Flatpak apps— on the desktop where they were launched even if you switch workspaces while they load or update, without stealing focus or interfering with later windows or static rules.
 - **Multi-Monitor / HDMI Manager (`monitor-manager`)**: Automatically detects and activates external HDMI/DisplayPort displays at login and on hotplug via X11 RandR events (including automatic Reverse PRIME provider binding and anti-crop protection on hybrid AMD/Intel + NVIDIA laptops), toggleable mirrored/compact Polybar on external displays, renameable external desktops (`Desktop`, `Desktop 1`, `Desktop 2`...), quick switching with `Ctrl + Shift + Tab`, and a menu under `Super + Alt + Space` → **Displays / HDMI**.
 - **Mouse Speed Controller (`Mouse Speed`)**: GTK3 GUI and CLI (`mouse-speed`) to view connected mice/touchpads, tune acceleration profile (`Flat`/`Adaptive`), `libinput` speed, extra matrix multiplier, test sensitivity live, and auto-reapply saved profiles on login or USB reconnect (accessible via Rofi and `Super + Alt + Space`).
+- **Local IR Facial Unlock (`face-auth`)**: When an infrared camera is detected, `install.sh` sets up local PAM facial unlock (offline ONNX models in RAM, anti-spoofing, and isolated per-user profiles) for both `i3lock` and `LightDM` (auto-scan at login plus TPM 2.0-sealed `login.keyring` auto-unlock via `sudo face-auth keyring-sync`).
 - **Bluetooth Privacy Guard**: Automatically pauses all audio when a Bluetooth device is disconnected.
 - **Cava Dynamic Input**: Synchronizes Cava input with the default audio output.
 - **Force Time Sync**: Synchronizes system time on startup.
@@ -154,7 +155,7 @@ If you notice that your battery or network modules are not showing up properly o
 ## Utility Scripts
 These tools are located in the `scripts/` directory and can be run manually:
 - `scripts/setup_hibernate.sh`: Configure swap and hibernation settings.
-- `scripts/setup_lightdm.sh`: Configure the login screen theme and layout.
+- `scripts/setup_lightdm.sh`: Configure the login screen theme and layout (automatically integrates `face-auth` into LightDM if installed).
 - `scripts/setup_whatsapp.sh`: Install Google Chrome and add WhatsApp Web to Rofi.
 - `scripts/setup_wacli.sh`: Install wacli, link WhatsApp via QR code, and sync chats.
 

@@ -1,5 +1,11 @@
 #!/bin/sh
 
+# Guard against double-sourcing when invoked from both .xsessionrc and .xinitrc
+if [ -n "${_DOTFILES_XPROFILE_LOADED:-}" ]; then
+    return 0 2>/dev/null || exit 0
+fi
+export _DOTFILES_XPROFILE_LOADED=1
+
 # Export XDG variables for GTK apps and portals
 export XDG_CURRENT_DESKTOP=bspwm
 export XDG_SESSION_DESKTOP=bspwm
@@ -14,11 +20,15 @@ esac
 # Load user locale and timezone
 [ -f "$HOME/.config/dotfiles/locale.sh" ] && . "$HOME/.config/dotfiles/locale.sh"
 
-# Start GNOME Keyring Daemon (critical for Gemini CLI and other apps to store keys securely)
-if [ -z "$GNOME_KEYRING_CONTROL" ]; then
-    eval $(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh)
-    export GNOME_KEYRING_CONTROL
-    export SSH_AUTH_SOCK
+# Reuse systemd/LightDM PAM-unlocked GNOME Keyring if already active; only start one if absent.
+# Do NOT enable the legacy 'ssh' component or overwrite SSH_AUTH_SOCK (Debian 13 uses gcr/openssh agent).
+if [ -z "${GNOME_KEYRING_CONTROL:-}" ]; then
+    if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/keyring/control" ]; then
+        export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+    elif command -v gnome-keyring-daemon >/dev/null 2>&1; then
+        eval "$(gnome-keyring-daemon --start --components=pkcs11,secrets 2>/dev/null)"
+        [ -n "${GNOME_KEYRING_CONTROL:-}" ] && export GNOME_KEYRING_CONTROL
+    fi
 fi
 
 # Force GTK Theme for GTK3/GTK4 apps running outside GNOME
@@ -26,7 +36,11 @@ export GTK_THEME="Arc-Dark"
 export GTK2_RC_FILES="$HOME/.gtkrc-2.0"
 
 # Upload X11 environment into DBus/Systemd user session
-# Critical for Thunar/GVFS/Portals to start without timeouts via display managers
+# Critical for Thunar/GVFS/Portals/Rofi to start cleanly with proper PATH and locale
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
-    dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE GNOME_KEYRING_CONTROL SSH_AUTH_SOCK TZ
+    dbus-update-activation-environment --systemd \
+        DISPLAY XAUTHORITY PATH \
+        XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE \
+        GNOME_KEYRING_CONTROL GTK_THEME GTK2_RC_FILES \
+        LANG LC_ALL LANGUAGE TZ 2>/dev/null || true
 fi

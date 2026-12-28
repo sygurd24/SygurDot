@@ -42,7 +42,7 @@ done
 if (( ${#missing[@]} )); then
     command -v sudo >/dev/null || die "Instala como root: apt install ${missing[*]}"
     log "Instalando dependencias: ${missing[*]}"
-    sudo apt-get update
+    sudo apt-get update || log "Aviso: algún repositorio apt falló al actualizar; continuando..."
     sudo apt-get install -y "${missing[@]}"
 fi
 
@@ -87,6 +87,8 @@ session_state() {
     "$binary" --json doctor | python3 -c '
 import json, sys
 d = json.load(sys.stdin)["data"]
+if d.get("store_error"):
+    sys.exit("Error en el almacén de wacli: " + str(d["store_error"]))
 if d["lock_held"]:
     sys.exit("El almacén está ocupado. Espera a que termine la otra operación.")
 if not d["fts_enabled"]:
